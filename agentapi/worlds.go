@@ -176,7 +176,7 @@ func (p *Plugin) world(name string) (*core.World, *worldState, error) {
 func (p *Plugin) info(w *core.World, ws *worldState) agent.WorldInfo {
 	in := agent.WorldInfo{World: w.Name(), Mode: w.Mode().String(), Revision: ws.rev, Entities: ws.ents.Len(), Owner: ws.owner}
 	if w.Mode() == core.WorldPlay {
-		in.Tick = p.app.Clock().Tick()
+		in.Tick = w.Tick()
 	}
 	return in
 }
@@ -237,7 +237,10 @@ func (p *Plugin) worldCreate(ctx context.Context, c *conn, params json.RawMessag
 				return errorf(core.CodeQuota, "%d play worlds exist; this server holds at most %d (Stage A: one per headless instance)", n, p.limits.MaxPlayWorlds)
 			}
 		}
-		w, err := p.app.CreateWorld(core.WorldConfig{Name: prm.World, Mode: mode, Seed: prm.Seed})
+		// A workspace ticks only when stepped: its tick, state hash and
+		// random numbers do not depend on the App's clock, which runs
+		// free in the editor (core.WorldConfig.StepOnly).
+		w, err := p.app.CreateWorld(core.WorldConfig{Name: prm.World, Mode: mode, Seed: prm.Seed, StepOnly: kind == agent.WorldWorkspace})
 		if err != nil {
 			return &apiError{code: core.CodeInternal, msg: err.Error()}
 		}

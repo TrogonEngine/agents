@@ -30,13 +30,28 @@ func (p *Plugin) simWorld(s *session, name string) (*core.World, *worldState, er
 
 func hashString(h uint64) string { return fmt.Sprintf("%016x", h) }
 
+// requestTicks asks for n more ticks of w and returns the tick w reaches
+// once they and the ticks asked before have run: a step-only world's own
+// ticks, otherwise the App clock's.
+func requestTicks(w *core.World, n int) uint64 {
+	if w.StepOnly() {
+		target := w.Tick() + uint64(w.PendingTicks()) + uint64(n)
+		_ = w.RequestTicks(n) // n >= 1 and the world is step-only
+		return target
+	}
+	clk := w.App().Clock()
+	target := clk.Tick() + uint64(clk.RequestedTicks()) + uint64(n)
+	clk.RequestTicks(n)
+	return target
+}
+
 // simStep serves sim.step: it asks the clock for exact ticks and waits,
 // one frame at a time, until they have run. With Config.StepOnly the clock
 // is paused, so these are the only ticks: the same batches and inputs
 // between the same steps give the same state hash.
 //
-// Stage A worlds share the App's clock, so a step advances every play
-// world of the App; Limits.MaxPlayWorlds keeps that to one by default.
+// A workspace is step-only and counts its own ticks; any other play world
+// shares the App's clock, so stepping it advances every free play world.
 func (p *Plugin) simStep(ctx context.Context, c *conn, params json.RawMessage) (any, error) {
 	prm, err := decode[agent.StepParams](params)
 	if err != nil {
@@ -58,9 +73,7 @@ func (p *Plugin) simStep(ctx context.Context, c *conn, params json.RawMessage) (
 			return err
 		}
 		p.markStart(w, ws)
-		clk := p.app.Clock()
-		target = clk.Tick() + uint64(clk.RequestedTicks()) + uint64(prm.Ticks)
-		clk.RequestTicks(prm.Ticks)
+		target = requestTicks(w, prm.Ticks)
 		return nil
 	})
 	if err != nil {
@@ -74,11 +87,11 @@ func (p *Plugin) simStep(ctx context.Context, c *conn, params json.RawMessage) (
 			if err != nil {
 				return err
 			}
-			if p.app.Clock().Tick() < target {
+			w, _ := p.app.World(prm.World)
+			if w.Tick() < target {
 				return nil
 			}
-			w, _ := p.app.World(prm.World)
-			res.Tick, res.StateHash, res.Revision = p.app.Clock().Tick(), hashString(w.StateHash()), ws.rev
+			res.Tick, res.StateHash, res.Revision = w.Tick(), hashString(w.StateHash()), ws.rev
 			done = true
 			return nil
 		})
@@ -102,7 +115,7 @@ func (p *Plugin) simStateHash(ctx context.Context, c *conn, params json.RawMessa
 		if err != nil {
 			return err
 		}
-		res.Tick, res.StateHash, res.Revision = p.app.Clock().Tick(), hashString(w.StateHash()), ws.rev
+		res.Tick, res.StateHash, res.Revision = w.Tick(), hashString(w.StateHash()), ws.rev
 		return nil
 	})
 	return res, err
@@ -190,7 +203,7 @@ func (p *Plugin) simInjectInput(ctx context.Context, c *conn, params json.RawMes
 			}
 			res.Queued++
 		}
-		res.Tick, res.StateHash, res.Revision = p.app.Clock().Tick(), hashString(w.StateHash()), ws.rev
+		res.Tick, res.StateHash, res.Revision = w.Tick(), hashString(w.StateHash()), ws.rev
 		return nil
 	})
 	return res, err

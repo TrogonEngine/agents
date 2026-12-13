@@ -112,7 +112,13 @@ func (p *Plugin) sessionOpen(_ context.Context, c *conn, params json.RawMessage)
 		return nil, err
 	}
 	c.sess = s
-	allowed := methodLines(func(m agent.MethodInfo) bool {
+	return &agent.OpenResult{Session: s.id, APIVersion: agent.APIVersion, Scopes: s.scopes, Methods: p.allowedMethods(s),
+		Limits: p.limits, ReadOnly: p.readOnly.Load(), Resume: p.opened(s)}, nil
+}
+
+// allowedMethods lists the methods s may call.
+func (p *Plugin) allowedMethods(s *session) []agent.MethodLine {
+	return methodLines(func(m agent.MethodInfo) bool {
 		switch m.Access {
 		case agent.AccessRead:
 			return agent.Holds(s.scopes, agent.ScopeRead)
@@ -125,8 +131,6 @@ func (p *Plugin) sessionOpen(_ context.Context, c *conn, params json.RawMessage)
 		}
 		return true
 	})
-	return &agent.OpenResult{Session: s.id, APIVersion: agent.APIVersion, Scopes: s.scopes, Methods: allowed,
-		Limits: p.limits, ReadOnly: p.readOnly.Load()}, nil
 }
 
 func (p *Plugin) sessionClose(_ context.Context, c *conn, params json.RawMessage) (any, error) {

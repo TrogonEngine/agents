@@ -313,8 +313,9 @@ func TestWorkspaceOwnershipAndSweep(t *testing.T) {
 	c := h.session("a", tokenA)
 	c.fail(agent.MethodWorldCreate, agent.CreateWorldParams{World: "pie"}, core.CodeQuota) // MaxPlayWorlds
 
-	// Closing the connection sweeps the session's workspace.
-	a.close()
+	// Closing the session sweeps its workspace. (A lost connection
+	// keeps it for the resume grace period: control_test.go.)
+	a.ok(agent.MethodSessionClose, struct{}{}, nil)
 	for range 1000 {
 		var list agent.WorldListResult
 		c.ok(agent.MethodWorldList, struct{}{}, &list)

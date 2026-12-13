@@ -338,6 +338,9 @@ func (p *Plugin) applyBatch(w *core.World, ws *worldState, author core.Author, p
 			return errorf(core.CodeConflict, "precondition %d: entity %s is at revision %d, not %d: re-read and rebuild the batch", i, pc.Entity, rev, pc.Rev)
 		}
 	}
+	if err := p.planGate(ws, comp, prm, res); err != nil { // plan.go
+		return err
+	}
 
 	ws.pending = ws.pending[:0]
 	var undo []func() error
@@ -420,7 +423,7 @@ func (p *Plugin) applyBatch(w *core.World, ws *worldState, author core.Author, p
 	res.Applied, res.Batch = true, ws.rev
 	ws.noteShear(comp.structural, res.Warnings, ws.rev)
 	if w.Mode() == core.WorldPlay {
-		res.Tick = p.app.Clock().Tick() + 1
+		res.Tick = w.Tick() + 1
 	}
 	kind, _, _ := agent.ParseWorld(w.Name())
 	res.Ephemeral = kind == agent.WorldPIE

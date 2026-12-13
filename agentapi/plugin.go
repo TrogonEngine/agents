@@ -112,16 +112,36 @@ type Config struct {
 	// "scale" of the same component, if any, is the full size (1 m
 	// otherwise).
 	Bounds func(w *core.World, ents Entities, id uuid.UUID) (lo, hi [3]float32, ok bool)
+	// LocalBounds returns the box of an entity of the world store in its
+	// own space, before its world transform: what it draws, such as its
+	// mesh's bounds. It is used when Bounds is nil. Nil, or ok false,
+	// uses the unit cube. [MeshBounds] builds one from baked meshes.
+	LocalBounds func(s world.Store, e world.Entity) (lo, hi [3]float32, ok bool)
 
 	// AssetRoot, if set, is the project's asset root (source files with
 	// .meta sidecars, blueprint §11), for the assets methods.
 	// Without it file operations are refused.
 	AssetRoot string
 
-	// Audit, if set, receives one JSON line per call: time, session,
-	// agent, method and code. Parameters are not written (they may hold a
-	// token).
+	// Audit, if set, receives one JSON line per call, a CallRecord
+	// (audit_hook.go): time, session, agent, method, world, code and
+	// duration, and for a change its batch, revisions and counts.
+	// Parameters are not written (they may hold a token).
 	Audit io.Writer
+
+	// OnCall, if set, receives a record of every answered call
+	// (audit_hook.go), on the calling connection's goroutine.
+	OnCall func(CallRecord)
+
+	// Scenarios, if set, serves test.run and test.save with the project's
+	// playtest scenarios.
+	Scenarios *Scenarios
+	// Farm, if set, serves sim.farm: one scenario over many seeds.
+	Farm *Farm
+
+	// PrefabRoot, if set, returns the root entity of the prefab instance
+	// an entity of w belongs to, for the prefab_root of capture boxes.
+	PrefabRoot func(w *core.World, id uuid.UUID) (uuid.UUID, bool)
 	// Logger receives the plugin's messages; nil discards them. The
 	// plugin masks its tokens, and token-shaped strings, in every message
 	// before Logger sees it (core.NewRedactHandler).
@@ -154,6 +174,7 @@ func DefaultLimits() agent.Limits {
 		MaxPlayWorlds:     1,
 		RequestTimeoutMS:  60_000,
 		MaxLogRecords:     500,
+		MaxFarmSeeds:      1024,
 		Calls:             agent.Rate{PerSecond: 200, Burst: 400},
 		Commands:          agent.Rate{PerSecond: 50_000, Burst: 200_000},
 		Entities:          agent.Rate{PerSecond: 10_000, Burst: 50_000},
@@ -185,6 +206,7 @@ func withDefaults(l agent.Limits) agent.Limits {
 	pick(&l.MaxWorkspaces, d.MaxWorkspaces)
 	pick(&l.MaxPlayWorlds, d.MaxPlayWorlds)
 	pick(&l.MaxLogRecords, d.MaxLogRecords)
+	pick(&l.MaxFarmSeeds, d.MaxFarmSeeds)
 	if l.RequestTimeoutMS <= 0 {
 		l.RequestTimeoutMS = d.RequestTimeoutMS
 	}
@@ -230,16 +252,21 @@ type Plugin struct {
 	assetEpoch   atomic.Uint64
 	assetsCancel func()
 
-	mu       sync.Mutex
-	tokens   []Token
-	sessions map[uint32]*session
-	nextSess uint32
-	leases   map[string]uint32 // edit world -> writer session
-	idem     map[string]*idemEntry
-	conns    map[*conn]struct{}
-	inflight int           // requests being served, under mu
-	drained  chan struct{} // closed when inflight falls to 0 while Drain waits
-	auditMu  sync.Mutex
+	mu         sync.Mutex
+	tokens     []Token
+	sessions   map[uint32]*session
+	nextSess   uint32
+	leases     map[string]uint32       // edit world -> writer session
+	ctl        controlState            // control.go
+	sched      scheduler               // sched.go
+	pingPong   map[string]*fieldWrites // pingpong.go, under mu
+	wsState    workspaceState          // sched.go
+	maintained time.Time               // control.go: the last sweep, under mu
+	idem       map[string]*idemEntry
+	conns      map[*conn]struct{}
+	inflight   int           // requests being served, under mu
+	drained    chan struct{} // closed when inflight falls to 0 while Drain waits
+	auditMu    sync.Mutex
 }
 
 // NewPlugin returns the agent API plugin.
@@ -600,10 +627,7 @@ func (p *Plugin) do(ctx context.Context, fn func() error) error {
 	case p.wake <- struct{}{}:
 	default:
 	}
-	err := p.app.Do(ctx, func() error {
-		p.schema.Store(fmt.Sprintf("%016x", p.app.Schemas().Hash()))
-		return fn()
-	})
+	err := p.runScheduled(ctx, fn) // sched.go
 	switch {
 	case err == nil:
 		return nil

@@ -17,6 +17,7 @@ import (
 
 	"github.com/trogonengine/core"
 	"github.com/trogonengine/core/contracts/agent"
+	"github.com/trogonengine/core/contracts/assets"
 	"github.com/trogonengine/core/contracts/gfx"
 	"github.com/trogonengine/core/contracts/world"
 )
@@ -207,7 +208,7 @@ func (p *Plugin) bounds(w *core.World, ws *worldState, id uuid.UUID) (lo, hi [3]
 	if p.cfg.Bounds != nil {
 		return p.cfg.Bounds(w, ws.ents, id)
 	}
-	if lo, hi, ok := storeBounds(w, id); ok {
+	if lo, hi, ok := storeBounds(w, id, p.cfg.LocalBounds); ok {
 		return lo, hi, true
 	}
 	return standinBounds(ws, id)
@@ -215,8 +216,9 @@ func (p *Plugin) bounds(w *core.World, ws *worldState, id uuid.UUID) (lo, hi [3]
 
 // storeBounds places an entity of the world store by its whole parent
 // chain ([world.WorldTransform]), so a prefab's nested parts get their
-// world boxes: the unit cube scaled, rotated and moved, then bounded.
-func storeBounds(w *core.World, id uuid.UUID) (lo, hi [3]float32, ok bool) {
+// world boxes: its local box (local, or the unit cube) scaled, rotated
+// and moved, then bounded.
+func storeBounds(w *core.World, id uuid.UUID, local func(world.Store, world.Entity) ([3]float32, [3]float32, bool)) (lo, hi [3]float32, ok bool) {
 	s, found := world.StoreOf(w)
 	if !found {
 		return lo, hi, false
@@ -229,15 +231,18 @@ func storeBounds(w *core.World, id uuid.UUID) (lo, hi [3]float32, ok bool) {
 	if !found {
 		return lo, hi, false
 	}
+	box := [2][3]float32{{-.5, -.5, -.5}, {.5, .5, .5}}
+	if local != nil {
+		if l, h, ok := local(s, e); ok {
+			box = [2][3]float32{l, h}
+		}
+	}
 	lo = [3]float32{math.MaxFloat32, math.MaxFloat32, math.MaxFloat32}
 	hi = [3]float32{-math.MaxFloat32, -math.MaxFloat32, -math.MaxFloat32}
 	for i := range 8 {
-		c := mgl32.Vec3{-.5, -.5, -.5}
+		var c mgl32.Vec3
 		for a := range 3 {
-			if i&(1<<a) != 0 {
-				c[a] = .5
-			}
-			c[a] *= g.Scale[a]
+			c[a] = box[i>>a&1][a] * g.Scale[a]
 		}
 		c = g.Rotation.Rotate(c).Add(g.Position)
 		for a := range 3 {
@@ -245,6 +250,32 @@ func storeBounds(w *core.World, id uuid.UUID) (lo, hi [3]float32, ok bool) {
 		}
 	}
 	return lo, hi, true
+}
+
+// MeshBounds returns a [Config.LocalBounds] that reads an entity's
+// [gfx.MeshInstance] and answers with the bounds of that mesh among
+// baked, the baked mesh assets the host draws with. Entities without a
+// mesh, or with one not in baked, are left to the unit cube.
+func MeshBounds(baked [][]byte) (func(world.Store, world.Entity) (lo, hi [3]float32, ok bool), error) {
+	boxes := map[uuid.UUID]assets.AABB{}
+	for _, b := range baked {
+		if kind, _, _, err := assets.PeekHeader(b); err != nil || kind != assets.KindMesh {
+			continue
+		}
+		id, m, err := assets.DecodeMesh(b, assets.DefaultLimits())
+		if err != nil {
+			return nil, err
+		}
+		boxes[id.UUID()] = m.Bounds
+	}
+	return func(s world.Store, e world.Entity) (lo, hi [3]float32, ok bool) {
+		mi, found := s.Get(e, gfx.MeshInstanceComponentID).(*gfx.MeshInstance)
+		if !found {
+			return lo, hi, false
+		}
+		b, found := boxes[mi.Mesh]
+		return b.Min, b.Max, found
+	}, nil
 }
 
 // standinBounds is the stand-in rule until the world plugin has
@@ -378,7 +409,7 @@ func (p *Plugin) captureOnce(ctx context.Context, s *session, prm *agent.Viewpor
 		if !ok || r == nil {
 			return errorf(core.CodeInvalid, "this engine instance has no renderer; use viewport.describe")
 		}
-		key := captureKey{world: wd.Name(), epoch: wd.Epoch(), rev: ws.rev, tick: p.app.Clock().Tick(),
+		key := captureKey{world: wd.Name(), epoch: wd.Epoch(), rev: ws.rev, tick: wd.Tick(),
 			assetEpoch: p.assetEpoch.Load(), camera: cam, w: w, h: h, withIDs: prm.WithIDs}
 		if st, ok := world.StoreOf(wd); ok {
 			key.changes = st.Changes()
@@ -413,7 +444,7 @@ func (p *Plugin) captureOnce(ctx context.Context, s *session, prm *agent.Viewpor
 		view, proj := matrices(cam, w, h)
 		pk.Views = []gfx.View{{Width: uint32(w), Height: uint32(h), Target: gfx.TargetOffscreen,
 			View: view, Proj: proj, Clear: captureClear()}}
-		pk.Tick, pk.Alpha, pk.Revision = p.app.Clock().Tick(), 1, ws.rev
+		pk.Tick, pk.Alpha, pk.Revision = wd.Tick(), 1, ws.rev
 		settled, err := renderSettled(r, &pk, pix, p.now().Add(captureSettleTime), p.now)
 		if err != nil {
 			return err
@@ -427,7 +458,7 @@ func (p *Plugin) captureOnce(ctx context.Context, s *session, prm *agent.Viewpor
 				if err != nil {
 					return errorf(core.CodeInternal, "reading capture IDs failed: %v", err)
 				}
-				visibleBounds(res.Boxes, ids)
+				p.groundBoxes(wd, res.Boxes, ids)
 			}
 		}
 		if settled && res.PendingLoads == 0 {

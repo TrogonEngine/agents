@@ -158,8 +158,11 @@ func TestSynctestBreakerAndRates(t *testing.T) {
 		if e.Data.RetryAfterMS <= 0 {
 			t.Errorf("busy without retry_after_ms: %+v", e.Data)
 		}
+		// A lost connection keeps the lease for the resume grace period.
 		a.close()
 		time.Sleep(time.Duration(e.Data.RetryAfterMS) * time.Millisecond)
+		b.fail(agent.MethodCmdBatch, agent.BatchParams{World: "edit:doc", Commands: room()}, core.CodeBusy)
+		time.Sleep(agent.ResumeGraceSeconds * time.Second)
 		b.ok(agent.MethodCmdBatch, agent.BatchParams{World: "edit:doc", Commands: room()}, nil)
 	})
 }
