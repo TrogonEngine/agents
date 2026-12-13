@@ -21,7 +21,7 @@ require (
 	github.com/gogpu/wgpu v0.35.6 // indirect
 	github.com/mlange-42/ark v0.8.3 // indirect
 	github.com/qmuntal/gltf v0.29.0 // indirect
-	github.com/trogonengine/assets v0.0.0-20261213011710-7b216578c1b8 // indirect
+	github.com/trogonengine/assets v0.0.0-20261213031254-d59ef9b8f239 // indirect
 	golang.org/x/sys v0.47.0 // indirect
 )
 
