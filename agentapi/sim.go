@@ -162,10 +162,11 @@ func inputEvent(e agent.InputEvent) (core.InputEvent, error) {
 }
 
 // simInjectInput serves sim.inject_input: the events are pushed, tagged
-// with SourceAgent, and the next tick applies them. The first injection
-// masks the other sources (blueprint §15.14: agent modes mask hardware),
-// which queues an input reset ahead of the events, the same way in every
-// run.
+// with SourceAgent, and the world's next tick applies them. A workspace
+// (step-only) has an input of its own. For another play world the first
+// injection masks the App's other sources (blueprint §15.14: agent modes
+// mask hardware), which queues an input reset ahead of the events, the
+// same way in every run.
 func (p *Plugin) simInjectInput(ctx context.Context, c *conn, params json.RawMessage) (any, error) {
 	prm, err := decode[agent.InjectParams](params)
 	if err != nil {
@@ -192,10 +193,16 @@ func (p *Plugin) simInjectInput(ctx context.Context, c *conn, params json.RawMes
 		if err != nil {
 			return err
 		}
-		in := p.app.Input()
-		agentOnly := core.Sources(core.SourceAgent)
-		if in.Accepted() != agentOnly {
-			in.SetAccepted(agentOnly)
+		// A step-only workspace has its own input, applied on its own
+		// next tick: the App's input, which the human at the editor
+		// keeps, is not touched. Any other play world takes the App's,
+		// with the hardware masked.
+		in := w.Input()
+		if !w.StepOnly() {
+			agentOnly := core.Sources(core.SourceAgent)
+			if in.Accepted() != agentOnly {
+				in.SetAccepted(agentOnly)
+			}
 		}
 		for _, ev := range evs {
 			if !in.Push(ev) {

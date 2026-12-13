@@ -229,6 +229,7 @@ func withDefaults(l agent.Limits) agent.Limits {
 type Plugin struct {
 	assetFiles sync.Mutex
 	core.BasePlugin
+	roots      prefabRoots // viewport_grounded.go
 	cfg    Config
 	limits agent.Limits
 	// useStore is set by Build: worlds use the world store's adapter.

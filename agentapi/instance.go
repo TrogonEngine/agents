@@ -152,7 +152,9 @@ func (p *Plugin) expandInstances(ctx context.Context, prm *agent.BatchParams) er
 		if len(diags) > 0 {
 			return errorf(core.CodeInvalid, "cannot instance %s: %s", c.Prefab, diags[0].Detail)
 		}
+		before := len(out)
 		out, err = appendSpawns(out, flat, types, c, arrays)
+		p.roots.note(out[before:], c.Entity)
 		if err != nil {
 			return err
 		}

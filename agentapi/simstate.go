@@ -50,6 +50,7 @@ type snapshotter interface {
 type simSnapshot struct {
 	id        string
 	tick      uint64
+	input     *core.InputSnapshot // a step-only world's own input
 	state     any
 	resources *core.ResourceCheckpoint
 }
@@ -94,6 +95,10 @@ func (p *Plugin) checkpoint(w *core.World, ws *worldState, id string) (*simSnaps
 		return nil, errorf(core.CodeInvalid, "%s", err)
 	}
 	snap := &simSnapshot{id: id, tick: w.Tick(), resources: resources}
+	if w.StepOnly() {
+		in := w.Input().SaveSnapshot()
+		snap.input = &in
+	}
 	// The world plugin captures its own store. Only stand-in storage
 	// needs a separate copy.
 	if _, ok := ws.ents.(*storeEntities); !ok {
@@ -132,6 +137,9 @@ func (p *Plugin) restore(w *core.World, ws *worldState, snap *simSnapshot) error
 	}
 	if w.StepOnly() {
 		_ = w.SetTick(snap.tick) // its own tick; the App's clock is not touched
+		if snap.input != nil {
+			w.Input().RestoreSnapshot(*snap.input)
+		}
 	} else {
 		p.app.Clock().Restore(snap.tick)
 	}
