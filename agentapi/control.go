@@ -55,10 +55,6 @@ type controlState struct {
 	lost map[string][]string
 }
 
-func init() {
-	registerHandler(agent.MethodSessionResume, func(p *Plugin) handler { return p.sessionResume })
-}
-
 func newResumeToken() string {
 	var b [24]byte
 	_, _ = rand.Read(b[:])

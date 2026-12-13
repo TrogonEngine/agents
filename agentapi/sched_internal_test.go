@@ -13,10 +13,10 @@ import (
 // workspace quota is refused from its size estimate alone, before any
 // world is created or copied.
 func TestForkQuotaBeforeAllocating(t *testing.T) {
-	if err := forkQuota(100<<20, 400<<20); err != nil {
+	if err := (&Plugin{}).forkQuota(100<<20, 400<<20); err != nil {
 		t.Errorf("a 500 MiB total was refused: %v", err)
 	}
-	err := forkQuota(200<<20, 400<<20)
+	err := (&Plugin{}).forkQuota(200<<20, 400<<20)
 	if core.CodeOf(err) != core.CodeQuota {
 		t.Fatalf("a 600 MiB total: %v", err)
 	}

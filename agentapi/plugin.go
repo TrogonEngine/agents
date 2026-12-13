@@ -59,6 +59,7 @@ import (
 	"github.com/trogonengine/core/contracts/assets"
 	"github.com/trogonengine/core/contracts/gfx"
 	"github.com/trogonengine/core/contracts/world"
+	"github.com/trogonengine/editor/document"
 )
 
 // Token is one agent's credential and the scopes it grants. Tokens are
@@ -262,12 +263,14 @@ type Plugin struct {
 	sched      scheduler               // sched.go
 	pingPong   map[string]*fieldWrites // pingpong.go, under mu
 	wsState    workspaceState          // sched.go
-	maintained time.Time               // control.go: the last sweep, under mu
+	maintained time.Time
+	wsQuota    int64 // workspace memory quota; 0 is defaultWorkspaceQuota (sched.go)               // control.go: the last sweep, under mu
 	idem       map[string]*idemEntry
 	conns      map[*conn]struct{}
 	inflight   int           // requests being served, under mu
 	drained    chan struct{} // closed when inflight falls to 0 while Drain waits
 	auditMu    sync.Mutex
+	planTokens document.Plans // plan.go; used on the App goroutine
 }
 
 // NewPlugin returns the agent API plugin.

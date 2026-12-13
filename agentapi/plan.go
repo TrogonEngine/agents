@@ -5,7 +5,6 @@ package agentapi
 import (
 	"crypto/sha256"
 	"encoding/json"
-	"sync"
 	"uuid"
 
 	"github.com/trogonengine/core"
@@ -18,12 +17,12 @@ import (
 // the plan_token a dry run of the same batch returned; see
 // [document.Plans] for what invalidates one.
 
-// plans holds each server's outstanding tokens.
-var plans sync.Map // *Plugin -> *document.Plans
-
+// plans returns the server's outstanding tokens, on the App goroutine.
 func (p *Plugin) plans() *document.Plans {
-	v, _ := plans.LoadOrStore(p, &document.Plans{Now: p.now})
-	return v.(*document.Plans)
+	if p.planTokens.Now == nil {
+		p.planTokens.Now = p.now
+	}
+	return &p.planTokens
 }
 
 // planGate runs before a batch changes anything. A dry run of a batch that

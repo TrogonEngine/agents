@@ -23,10 +23,6 @@ import (
 	"github.com/trogonengine/core/contracts/agent"
 )
 
-func init() {
-	registerHandler(agent.MethodDocSave, func(p *Plugin) handler { return p.docSave })
-}
-
 func fileHash(path string) (string, []byte, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {

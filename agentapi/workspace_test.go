@@ -230,4 +230,15 @@ func TestSimOnFork(t *testing.T) {
 	if worlds() != base-1 {
 		t.Fatal("discard left the sim copy", worlds(), base)
 	}
+
+	// world.destroy of a fork takes its copy along too.
+	c.ok(agent.MethodWorkspaceFork, agent.ForkParams{World: "edit:room.scene", Workspace: "ws:2"}, nil)
+	c.ok(agent.MethodSimStep, agent.StepParams{World: "ws:2", Ticks: 1}, nil)
+	if worlds() != base+1 {
+		t.Fatal("second fork", worlds(), base)
+	}
+	c.ok(agent.MethodWorldDestroy, agent.WorldParams{World: "ws:2"}, nil)
+	if worlds() != base-1 {
+		t.Fatal("world.destroy left the sim copy", worlds(), base)
+	}
 }

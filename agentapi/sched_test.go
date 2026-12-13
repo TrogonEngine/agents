@@ -157,7 +157,7 @@ func TestIdleWorkspaceExpires(t *testing.T) {
 func TestForkRefusedBeforeAllocating(t *testing.T) {
 	h := newHarness(t, agentapi.Config{Tokens: []agentapi.Token{{AgentID: "a", Token: tokenA, Scopes: allScopes()}}, Limits: agent.Limits{MaxWorkspaces: 4}}, store.New())
 	openDoc(t, h)
-	defer agentapi.SetWorkspaceQuota(3 << 10)() // the one-entity room forks at 2 KiB
+	h.p.SetWorkspaceQuota(3 << 10) // the one-entity room forks at 2 KiB
 	a := h.session("a", tokenA)
 	const doc = "edit:room.scene"
 	a.ok(agent.MethodWorkspaceFork, agent.ForkParams{World: doc, Workspace: "ws:1"}, nil)

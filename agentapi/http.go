@@ -45,11 +45,13 @@ func (p *Plugin) ServeHTTP(l net.Listener) error {
 		return fmt.Errorf("agentapi: HTTP must listen on 127.0.0.1, not %s", l.Addr())
 	}
 	srv := &http.Server{Handler: p.httpHandler(addr.Port), ReadHeaderTimeout: 5 * time.Second}
-	return p.group.Go("http", func(ctx context.Context) error {
-		go func() {
-			<-ctx.Done()
-			_ = srv.Close()
-		}()
+	if err := p.group.Go("http.close", func(ctx context.Context) error {
+		<-ctx.Done()
+		return srv.Close()
+	}); err != nil {
+		return err
+	}
+	return p.group.Go("http", func(context.Context) error {
 		if err := srv.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			return err
 		}

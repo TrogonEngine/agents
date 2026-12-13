@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/trogonengine/core"
-	"github.com/trogonengine/core/contracts/agent"
 	"github.com/trogonengine/playtest"
 )
 
@@ -121,8 +120,4 @@ func (p *Plugin) simFarm(ctx context.Context, c *conn, params json.RawMessage) (
 		out.Results[i] = farmSeed{Seed: r.Seed, Case: r.Case, Passed: r.Case.Failure == "", Crashed: r.Crashed}
 	}
 	return out, nil
-}
-
-func init() {
-	registerHandler(agent.MethodSimFarm, func(p *Plugin) handler { return p.simFarm })
 }
