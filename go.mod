@@ -6,10 +6,10 @@ toolchain go1.27.1
 
 require (
 	github.com/go-gl/mathgl v1.2.0
-	github.com/trogonengine/core v0.0.0-20261213005230-8d47e990870f
-	github.com/trogonengine/editor v0.0.0-20261213005233-7857bc2d1940
+	github.com/trogonengine/core v0.0.0-20261213005416-e61b0515e921
+	github.com/trogonengine/editor v0.0.0-20261213005449-f5eacdbf5cc3
 	github.com/trogonengine/playtest v0.0.0-20261213005230-76e82de48ea0
-	github.com/trogonengine/render v0.0.0-20261213005233-587ec84c8d53
+	github.com/trogonengine/render v0.0.0-20261213005449-19cf94a1fa32
 )
 
 require (
@@ -21,7 +21,7 @@ require (
 	github.com/gogpu/wgpu v0.35.6 // indirect
 	github.com/mlange-42/ark v0.8.3 // indirect
 	github.com/qmuntal/gltf v0.29.0 // indirect
-	github.com/trogonengine/assets v0.0.0-20261213005233-dcb7ed51157d // indirect
+	github.com/trogonengine/assets v0.0.0-20261213005449-c34c8edb3d0c // indirect
 	golang.org/x/sys v0.47.0 // indirect
 )
 
