@@ -38,9 +38,8 @@ const (
 	workspaceTTL = 2 * time.Hour
 )
 
-// workspaceQuota is a session's workspace memory quota (proposal). A
-// variable only so tests can lower it.
-var workspaceQuota int64 = 512 << 20
+// defaultWorkspaceQuota is a session's workspace memory quota (proposal).
+const defaultWorkspaceQuota int64 = 512 << 20
 
 // scheduler is the per-frame deficit round-robin. Its fields are used on
 // the App goroutine only, except where noted.
@@ -274,10 +273,14 @@ func (p *Plugin) expireWorkspaces() {
 // would take s past its workspace memory quota. size is the estimated
 // bytes of the copy (the source world's serialized size); held is what
 // s's workspaces hold now.
-func forkQuota(size, held int64) error {
-	if size+held > workspaceQuota {
+func (p *Plugin) forkQuota(size, held int64) error {
+	quota := p.wsQuota
+	if quota == 0 {
+		quota = defaultWorkspaceQuota
+	}
+	if size+held > quota {
 		return errorf(core.CodeQuota, "the fork would hold %d MiB; the workspace quota is %d MiB (%d MiB in use): discard a workspace or fork a smaller scene",
-			(size+held)>>20, workspaceQuota>>20, held>>20)
+			(size+held)>>20, quota>>20, held>>20)
 	}
 	return nil
 }

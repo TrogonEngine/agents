@@ -90,23 +90,32 @@ func (p *Plugin) handlerFor(name string) handler {
 		return p.assetsDuplicate
 	case agent.MethodLogsTail:
 		return p.logsTail
-	}
-	if h := extraHandlers[name]; h != nil {
-		return h(p)
+	// Later milestones, one file per feature; listed here, not
+	// registered from init.
+	case agent.MethodSessionResume:
+		return p.sessionResume // control.go
+	case agent.MethodDocSave:
+		return p.docSave // docsave.go
+	case agent.MethodTestRun:
+		return p.testRun // scenario.go
+	case agent.MethodTestSave:
+		return p.testSave
+	case agent.MethodWorkspaceFork:
+		return p.workspaceFork // workspace.go
+	case agent.MethodWorkspaceDiff:
+		return p.workspaceDiff
+	case agent.MethodWorkspaceMerge:
+		return p.workspaceMerge
+	case agent.MethodWorkspaceDiscard:
+		return p.workspaceDiscard
+	case agent.MethodHistoryUndo:
+		return p.historyUndo
+	case agent.MethodHistoryRevertSession:
+		return p.historyRevertSession
+	case agent.MethodSimFarm:
+		return p.simFarm // farm.go
 	}
 	return nil
-}
-
-// extraHandlers are handlers added by other files of the package, one file
-// per feature, from init with [registerHandler].
-var extraHandlers = map[string]func(*Plugin) handler{}
-
-// registerHandler adds the handler of a method from a feature file's init.
-func registerHandler(name string, h func(*Plugin) handler) {
-	if _, dup := extraHandlers[name]; dup {
-		panic("agentapi: two handlers for " + name)
-	}
-	extraHandlers[name] = h
 }
 
 // serve reads requests until the connection closes.

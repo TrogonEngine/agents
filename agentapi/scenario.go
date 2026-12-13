@@ -13,7 +13,6 @@ import (
 	"strings"
 
 	"github.com/trogonengine/core"
-	"github.com/trogonengine/core/contracts/agent"
 	"github.com/trogonengine/playtest"
 )
 
@@ -234,9 +233,4 @@ func writeScenario(root *os.Root, path string, data []byte) error {
 		_ = root.Remove(tmp)
 	}
 	return err
-}
-
-func init() {
-	registerHandler(agent.MethodTestRun, func(p *Plugin) handler { return p.testRun })
-	registerHandler(agent.MethodTestSave, func(p *Plugin) handler { return p.testSave })
 }

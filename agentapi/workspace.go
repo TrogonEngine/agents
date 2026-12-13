@@ -21,15 +21,6 @@ import (
 // A forked workspace is the workspace's authored layer, an edit world: the
 // session changes it with cmd.batch, and simulation never writes it.
 
-func init() {
-	registerHandler(agent.MethodWorkspaceFork, func(p *Plugin) handler { return p.workspaceFork })
-	registerHandler(agent.MethodWorkspaceDiff, func(p *Plugin) handler { return p.workspaceDiff })
-	registerHandler(agent.MethodWorkspaceMerge, func(p *Plugin) handler { return p.workspaceMerge })
-	registerHandler(agent.MethodWorkspaceDiscard, func(p *Plugin) handler { return p.workspaceDiscard })
-	registerHandler(agent.MethodHistoryUndo, func(p *Plugin) handler { return p.historyUndo })
-	registerHandler(agent.MethodHistoryRevertSession, func(p *Plugin) handler { return p.historyRevertSession })
-}
-
 // apiErr turns a document error into the API's error, keeping its code.
 func apiErr(err error) error {
 	if err == nil {
@@ -101,7 +92,7 @@ func (p *Plugin) workspaceFork(ctx context.Context, c *conn, params json.RawMess
 		if _, ok := p.app.World(prm.Workspace); ok {
 			return errorf(core.CodeConflict, "a world named %q already exists", prm.Workspace)
 		}
-		if err := forkQuota(forkSize(d.World()), p.heldForks(s, prm.Workspace)); err != nil {
+		if err := p.forkQuota(forkSize(d.World()), p.heldForks(s, prm.Workspace)); err != nil {
 			return err
 		}
 		ws, err := d.Fork(prm.Workspace)
