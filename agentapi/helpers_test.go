@@ -70,7 +70,10 @@ func (gamePlugin) Build(app *core.App) error {
 	// world's from the App's.
 	if err := app.AddWorldHooks(core.WorldHooks{Owner: "test.game", Create: func(w *core.World) error {
 		log := &inputLog{}
-		w.SetResource[*inputLog](log)
+		w.SetCheckpointResource[*inputLog](log, func() (func() error, error) {
+			saved := *log
+			return func() error { *log = saved; return nil }, nil
+		})
 		return w.AddStateHashSource("test.input", func(h *core.StateHasher) {
 			h.Uint64(log.presses)
 			h.Uint64(log.keys)
@@ -139,6 +142,21 @@ func newHarness(t *testing.T, cfg agentapi.Config, extra ...core.Plugin) *harnes
 		cfg.Tokens = testTokens()
 	}
 	cfg.StepOnly = true
+	return startHarness(t, cfg, extra...)
+}
+
+// newFreeHarness is newHarness with the App's clock running free, as in
+// the live editor: ticks happen whether or not an agent asks for them.
+func newFreeHarness(t *testing.T, cfg agentapi.Config, extra ...core.Plugin) *harness {
+	t.Helper()
+	if cfg.Tokens == nil {
+		cfg.Tokens = testTokens()
+	}
+	return startHarness(t, cfg, extra...)
+}
+
+func startHarness(t *testing.T, cfg agentapi.Config, extra ...core.Plugin) *harness {
+	t.Helper()
 	p := agentapi.NewPlugin(cfg)
 	app := core.NewApp(append([]core.Plugin{gamePlugin{}, p}, extra...)...)
 	if err := app.SetFrameConfig(core.FrameConfig{MaxTicksPerFrame: 100}); err != nil {
