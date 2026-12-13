@@ -338,3 +338,37 @@ func (p *Plugin) historyRevertSession(ctx context.Context, c *conn, params json.
 	}
 	return res, nil
 }
+
+// forkSim resolves a sim.* call on a forked workspace (ok): the fork's
+// authored layer never simulates, so the call runs on its step-only play
+// copy, made from the latest authored state ([document.Workspace.Sim]).
+// The copy is remade, and the run restarts, after a cmd.batch to the
+// fork. simWorld (sim.go) calls it before its play-world check.
+func (p *Plugin) forkSim(s *session, w *core.World, state *worldState) (*core.World, *worldState, bool, error) {
+	fork, ok := document.WorkspaceOf(w)
+	if !ok {
+		return nil, nil, false, nil
+	}
+	if state.owner != s.id {
+		return nil, nil, true, errorf(core.CodeDenied, "workspace %s belongs to another session", w.Name())
+	}
+	sim, fresh, err := fork.Sim(w.Name()+"~sim", state.rev)
+	if err != nil {
+		return nil, nil, true, apiErr(err)
+	}
+	simState := sim.MustResource[*worldState]()
+	if fresh {
+		simState.owner = s.id
+	}
+	return sim, simState, true, nil
+}
+
+// dropForkSim destroys the simulation copy of a fork's authored layer w,
+// if it has one. The world-destroy hook calls it, so a fork destroyed by
+// world.destroy, session.close or the idle sweep takes its copy along.
+func dropForkSim(w *core.World) error {
+	if fork, ok := document.WorkspaceOf(w); ok {
+		return fork.DropSim()
+	}
+	return nil
+}

@@ -139,7 +139,7 @@ API version 0.1.0. Every call is one JSON-RPC 2.0 request line; open a session f
 
 | Method | Scope | Mutates | Description and example |
 |---|---|---|---|
-| `sim.farm` | read |  | Run one scenario (saved name or inline) over many seeds in parallel worker processes; per-seed cases in seed order, at most max_farm_seeds.<br>`{"name":"slice","seeds":[1,2,3,4],"workers":2}` |
+| `sim.farm` | read |  | Run one scenario (saved name or inline) over many seeds in parallel worker processes; per-seed cases in seed order. At most max_farm_seeds; each seed is charged its ticks.<br>`{"name":"slice","seeds":[1,2,3,4],"workers":2}` |
 
 ## Farm and diagnostics (M5.1)
 

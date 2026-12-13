@@ -27,6 +27,7 @@ type farmResult struct {
 	} `json:"results"`
 	ElapsedMS int64 `json:"elapsed_ms"`
 	Workers   int   `json:"workers"`
+	Started   int   `json:"started"`
 	Restarts  int   `json:"restarts"`
 	Truncated bool  `json:"truncated"`
 }
@@ -44,7 +45,7 @@ func fakeFarm(t *testing.T) (*agentapi.Farm, *[]time.Duration) {
 		if strings.Contains(string(data), "host-error") {
 			return playtest.FarmReport{}, errors.New("host refused")
 		}
-		rep := playtest.FarmReport{Workers: max(workers, 1), Elapsed: 3 * time.Millisecond}
+		rep := playtest.FarmReport{Workers: max(workers, 1), Started: 1, Elapsed: 3 * time.Millisecond}
 		if strings.Contains(string(data), "slow") {
 			<-ctx.Done()
 			rep.Truncated = true
@@ -69,7 +70,42 @@ func fakeFarm(t *testing.T) (*agentapi.Farm, *[]time.Duration) {
 		rep.Trials = len(rep.Results)
 		return rep, nil
 	}
-	return &agentapi.Farm{Dir: t.TempDir(), Run: run}, &budgets
+	ticks := func(_ context.Context, _ string, data []byte) (int64, error) {
+		if strings.Contains(string(data), "tick-error") {
+			return 0, errors.New("cannot estimate")
+		}
+		return 30, nil
+	}
+	return &agentapi.Farm{Dir: t.TempDir(), Run: run, Ticks: ticks}, &budgets
+}
+
+// TestSimFarmTickQuota: sim.farm charges the estimated ticks of every
+// seed to the session's tick quota, and refuses with quota before the
+// farm runs.
+func TestSimFarmTickQuota(t *testing.T) {
+	farm, budgets := fakeFarm(t)
+	h := newHarness(t, agentapi.Config{Farm: farm, Limits: agent.Limits{MaxStepTicks: 50, Ticks: agent.Rate{PerSecond: 0.001, Burst: 100}}})
+	c := h.session("reader", tokenR)
+	inline := json.RawMessage(`{"ticks":1}`)
+	c.ok(agent.MethodSimFarm, map[string]any{"scenario": inline, "seeds": []uint64{1, 2, 3}}, nil) // 90 of 100
+	e := c.fail(agent.MethodSimFarm, map[string]any{"scenario": inline, "seeds": []uint64{4}}, core.CodeQuota)
+	if !strings.Contains(e.Message, "simulation ticks quota exhausted") {
+		t.Errorf("exhausted: %s", e.Message)
+	}
+	e = c.fail(agent.MethodSimFarm, map[string]any{"scenario": inline, "seeds": []uint64{1, 2, 3, 4}}, core.CodeQuota)
+	if !strings.Contains(e.Message, "120 simulation ticks in one call; the limit is 100") {
+		t.Errorf("past the burst: %s", e.Message)
+	}
+	c.fail(agent.MethodSimFarm, map[string]any{"scenario": json.RawMessage(`"tick-error"`), "seeds": []uint64{1}}, core.CodeInvalid)
+	if len(*budgets) != 1 {
+		t.Fatalf("the farm ran %d times, want once", len(*budgets))
+	}
+	// Without an estimate each seed costs max_step_ticks.
+	farm.Ticks = nil
+	h = newHarness(t, agentapi.Config{Farm: farm, Limits: agent.Limits{MaxStepTicks: 50, Ticks: agent.Rate{PerSecond: 0.001, Burst: 100}}})
+	c = h.session("reader", tokenR)
+	c.ok(agent.MethodSimFarm, map[string]any{"scenario": inline, "seeds": []uint64{1, 2}}, nil)
+	c.fail(agent.MethodSimFarm, map[string]any{"scenario": inline, "seeds": []uint64{3}}, core.CodeQuota)
 }
 
 func TestSimFarm(t *testing.T) {
@@ -88,7 +124,7 @@ func TestSimFarm(t *testing.T) {
 	// A saved scenario by name, with the read scope only.
 	var out farmResult
 	c.ok(agent.MethodSimFarm, map[string]any{"name": "ok", "seeds": []uint64{4, 13, 7, 4}, "workers": 2}, &out)
-	if len(out.Results) != 4 || out.Workers != 2 || out.Restarts != 1 || out.Truncated || out.ElapsedMS != 3 {
+	if len(out.Results) != 4 || out.Workers != 2 || out.Started != 1 || out.Restarts != 1 || out.Truncated || out.ElapsedMS != 3 {
 		t.Fatalf("farm %+v", out)
 	}
 	for i, want := range []struct {

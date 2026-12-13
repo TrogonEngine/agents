@@ -12,12 +12,16 @@ import (
 )
 
 // simWorld resolves the world of a sim.* call: a play world that this
-// session may simulate. A workspace belongs to the session that created
+// session may simulate, or for a forked workspace its play copy. A workspace belongs to the session that created
 // it, so two agents never step or reset each other's run.
 func (p *Plugin) simWorld(s *session, name string) (*core.World, *worldState, error) {
 	w, ws, err := p.world(name)
 	if err != nil {
 		return nil, nil, err
+	}
+	// A forked workspace simulates on its step-only play copy (workspace.go).
+	if sw, sws, ok, err := p.forkSim(s, w, ws); ok {
+		return sw, sws, err
 	}
 	if w.Mode() != core.WorldPlay {
 		return nil, nil, errorf(core.CodeInvalid, "%s is not a play world", name)
@@ -83,11 +87,10 @@ func (p *Plugin) simStep(ctx context.Context, c *conn, params json.RawMessage) (
 	for {
 		done := false
 		err := p.do(ctx, func() error {
-			_, ws, err := p.simWorld(c.sess, prm.World)
+			w, ws, err := p.simWorld(c.sess, prm.World)
 			if err != nil {
 				return err
 			}
-			w, _ := p.app.World(prm.World)
 			if w.Tick() < target {
 				return nil
 			}

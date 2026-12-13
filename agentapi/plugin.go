@@ -229,7 +229,7 @@ func withDefaults(l agent.Limits) agent.Limits {
 type Plugin struct {
 	assetFiles sync.Mutex
 	core.BasePlugin
-	roots      prefabRoots // viewport_grounded.go
+	roots  prefabRoots // viewport_grounded.go
 	cfg    Config
 	limits agent.Limits
 	// useStore is set by Build: worlds use the world store's adapter.
@@ -330,7 +330,10 @@ const capWorldStore = world.Capability
 // adapter when a world store is present, else the stand-in.
 func (p *Plugin) Build(app *core.App) error {
 	p.useStore = p.cfg.Entities == nil && app.HasCapability(capWorldStore)
-	return app.AddWorldHooks(core.WorldHooks{Owner: p.ID(), Create: p.attachWorld})
+	// Destroy takes a fork's simulation copy along with the fork, however
+	// the fork goes: world.destroy, session.close or the idle sweep.
+	return app.AddWorldHooks(core.WorldHooks{Owner: p.ID(), Create: p.attachWorld,
+		Destroy: func(w *core.World) error { return dropForkSim(w) }})
 }
 
 // Init loads the tokens, pauses the clock in step-only mode, and starts

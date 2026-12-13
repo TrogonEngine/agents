@@ -27,6 +27,12 @@ type Farm struct {
 	// is for an invalid request, a farm that cannot start, or
 	// cancellation.
 	Run func(ctx context.Context, name string, data []byte, seeds []uint64, workers int) (playtest.FarmReport, error)
+	// Ticks, if set, estimates the ticks one seed of the scenario runs.
+	// sim.farm charges that times the seeds to the session's tick quota
+	// (limits.ticks) before Run starts. Nil charges max_step_ticks per
+	// seed, the most one sim.step may run. Its error is for an invalid
+	// request or cancellation.
+	Ticks func(ctx context.Context, name string, data []byte) (int64, error)
 }
 
 // farmMargin is the part of a call's deadline kept back from the farm,
@@ -44,7 +50,7 @@ type farmSeed struct {
 }
 
 // simFarm runs a saved or inline scenario over seeds.
-func (p *Plugin) simFarm(ctx context.Context, _ *conn, params json.RawMessage) (any, error) {
+func (p *Plugin) simFarm(ctx context.Context, c *conn, params json.RawMessage) (any, error) {
 	in, err := decode[struct {
 		Name     string          `json:"name"`
 		Scenario json.RawMessage `json:"scenario"`
@@ -83,6 +89,16 @@ func (p *Plugin) simFarm(ctx context.Context, _ *conn, params json.RawMessage) (
 			return nil, errorf(core.CodeNotFound, "no saved scenario %q", in.Name)
 		}
 	}
+	per := int64(p.limits.MaxStepTicks)
+	if f.Ticks != nil {
+		if per, err = f.Ticks(ctx, in.Name, data); err != nil {
+			return nil, scenarioError(ctx, err)
+		}
+	}
+	// Each seed is a world of its own: charge them all before any starts.
+	if err := c.sess.ticks.take(max(min(per, 1<<40), 1)*int64(len(in.Seeds)), p.now(), "simulation ticks"); err != nil {
+		return nil, err
+	}
 	run := ctx
 	if d, ok := ctx.Deadline(); ok {
 		var cancel context.CancelFunc
@@ -97,9 +113,10 @@ func (p *Plugin) simFarm(ctx context.Context, _ *conn, params json.RawMessage) (
 		Results   []farmSeed `json:"results"`
 		ElapsedMS int64      `json:"elapsed_ms"`
 		Workers   int        `json:"workers"`
+		Started   int        `json:"started"` // processes started; the rest were kept from earlier calls
 		Restarts  int        `json:"restarts,omitempty"`
 		Truncated bool       `json:"truncated,omitempty"`
-	}{Results: make([]farmSeed, len(rep.Results)), ElapsedMS: rep.Elapsed.Milliseconds(), Workers: rep.Workers, Restarts: rep.Restarts, Truncated: rep.Truncated}
+	}{Results: make([]farmSeed, len(rep.Results)), ElapsedMS: rep.Elapsed.Milliseconds(), Workers: rep.Workers, Started: rep.Started, Restarts: rep.Restarts, Truncated: rep.Truncated}
 	for i, r := range rep.Results {
 		out.Results[i] = farmSeed{Seed: r.Seed, Case: r.Case, Passed: r.Case.Failure == "", Crashed: r.Crashed}
 	}

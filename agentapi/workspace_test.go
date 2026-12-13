@@ -184,3 +184,50 @@ func TestPlanTokenForLargeDelete(t *testing.T) {
 	c.ok(agent.MethodCmdBatch, agent.BatchParams{World: "edit:big", Commands: spawn[:1]}, nil)
 	c.ok(agent.MethodCmdBatch, agent.BatchParams{World: "edit:big", Commands: []agent.BatchCommand{{Op: agent.OpDespawn, Entity: id(1)}}}, nil)
 }
+
+// TestSimOnFork: sim.* on a forked workspace runs on its step-only play
+// copy, never on the authored layer the merge reads; a batch to the fork
+// restarts the run from the new authored state; discarding the fork
+// destroys the copy.
+func TestSimOnFork(t *testing.T) {
+	h := newHarness(t, agentapi.Config{}, store.New())
+	d := openDoc(t, h)
+	c := h.session("a", tokenA)
+	c.ok(agent.MethodWorkspaceFork, agent.ForkParams{World: "edit:room.scene", Workspace: "ws:1"}, nil)
+	worlds := func() (n int) {
+		onApp(t, h, func() { n = len(h.app.Worlds()) })
+		return n
+	}
+	base := worlds()
+
+	var step agent.SimResult
+	c.ok(agent.MethodSimStep, agent.StepParams{World: "ws:1", Ticks: 3}, &step)
+	if step.Tick != 3 || worlds() != base+1 {
+		t.Fatal("sim.step on a fork", step, worlds(), base)
+	}
+	c.ok(agent.MethodSimStep, agent.StepParams{World: "ws:1", Ticks: 2}, &step)
+	if step.Tick != 5 {
+		t.Fatal("the run did not continue", step)
+	}
+	var reset agent.SimResult
+	c.ok(agent.MethodSimReset, agent.ResetParams{World: "ws:1"}, &reset)
+	if reset.Tick != 0 {
+		t.Fatal("sim.reset", reset)
+	}
+	other := h.session("b", tokenB)
+	other.fail(agent.MethodSimStep, agent.StepParams{World: "ws:1", Ticks: 1}, core.CodeDenied)
+
+	// A batch to the authored layer restarts the run from it.
+	c.ok(agent.MethodCmdBatch, agent.BatchParams{World: "ws:1", Commands: []agent.BatchCommand{setDoor(4)}}, nil)
+	c.ok(agent.MethodSimStep, agent.StepParams{World: "ws:1", Ticks: 1}, &step)
+	if step.Tick != 1 || worlds() != base+1 {
+		t.Fatal("the run did not restart from the new authored state", step, worlds())
+	}
+	if doorX(t, h, d) != 1 {
+		t.Fatal("simulation reached the edit world")
+	}
+	c.ok(agent.MethodWorkspaceDiscard, agent.WorkspaceParams{World: "ws:1"}, nil)
+	if worlds() != base-1 {
+		t.Fatal("discard left the sim copy", worlds(), base)
+	}
+}
