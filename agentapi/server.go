@@ -91,14 +91,29 @@ func (p *Plugin) handlerFor(name string) handler {
 	case agent.MethodLogsTail:
 		return p.logsTail
 	}
+	if h := extraHandlers[name]; h != nil {
+		return h(p)
+	}
 	return nil
+}
+
+// extraHandlers are handlers added by other files of the package, one file
+// per feature, from init with [registerHandler].
+var extraHandlers = map[string]func(*Plugin) handler{}
+
+// registerHandler adds the handler of a method from a feature file's init.
+func registerHandler(name string, h func(*Plugin) handler) {
+	if _, dup := extraHandlers[name]; dup {
+		panic("agentapi: two handlers for " + name)
+	}
+	extraHandlers[name] = h
 }
 
 // serve reads requests until the connection closes.
 func (c *conn) serve(ctx context.Context) {
 	defer func() {
 		if c.sess != nil {
-			c.p.close(c.sess)
+			c.p.detach(c.sess) // control.go: it waits for session.resume
 		}
 	}()
 	sc := bufio.NewScanner(c.rwc)
@@ -143,14 +158,19 @@ func (c *conn) write(r *agent.Response) error {
 func (c *conn) handle(ctx context.Context, line []byte) (*agent.Response, bool) {
 	p := c.p
 	var req agent.Request
+	start := p.now()
 	if err := json.Unmarshal(line, &req); err != nil {
-		return p.errorResponse(nil, agent.CodeParseError, errorf(core.CodeInvalid, "malformed JSON")), true
+		err := errorf(core.CodeInvalid, "malformed JSON")
+		c.logCall(c.unknownRecord(start, err))
+		return p.errorResponse(nil, agent.CodeParseError, err), true
 	}
 	if req.JSONRPC != agent.JSONRPCVersion || req.Method == "" {
+		err := errorf(core.CodeInvalid, "not a JSON-RPC 2.0 request")
+		c.logCall(c.unknownRecord(start, err))
 		if len(req.ID) == 0 {
 			return nil, false
 		}
-		return p.errorResponse(req.ID, agent.CodeInvalidRequest, errorf(core.CodeInvalid, "not a JSON-RPC 2.0 request")), true
+		return p.errorResponse(req.ID, agent.CodeInvalidRequest, err), true
 	}
 	if len(req.ID) == 0 {
 		return nil, false
@@ -160,12 +180,12 @@ func (c *conn) handle(ctx context.Context, line []byte) (*agent.Response, bool) 
 	if !known || h == nil {
 		err := errorf(core.CodeInvalid, "unknown method %q; see help.guide", req.Method)
 		c.logFailure(req.Method, err)
+		c.logCall(c.unknownRecord(start, err)) // never the raw name: it may hold a token
 		return p.errorResponse(req.ID, agent.CodeMethodNotFound, err), true
 	}
 
-	start := p.now()
 	result, err := c.call(ctx, m, h, req.Params)
-	c.audit(start, m.Name, err)
+	c.logCall(c.callRecord(start, m, req.Params, result, err))
 	if err != nil {
 		c.logFailure(m.Name, err)
 		jcode := agent.CodeServerError
@@ -189,6 +209,11 @@ func (c *conn) call(ctx context.Context, m agent.MethodInfo, h handler, params j
 		if s == nil {
 			return nil, errorf(core.CodeDenied, "call session.open first")
 		}
+		p.maintain()
+		if err := p.gate(s); err != nil {
+			return nil, err
+		}
+		ctx = withCall(ctx, m, s)
 		now := p.now()
 		if err := s.calls.take(1, now, "calls"); err != nil {
 			return nil, err
@@ -198,6 +223,9 @@ func (c *conn) call(ctx context.Context, m agent.MethodInfo, h handler, params j
 		if err := p.access(s, m, w.World); err != nil {
 			return nil, err
 		}
+		if err := p.touchWorld(s, w.World); err != nil {
+			return nil, err
+		}
 		key := callKey(m.Name, params)
 		if err := s.breaker.check(key, now); err != nil {
 			return nil, err
@@ -205,6 +233,9 @@ func (c *conn) call(ctx context.Context, m agent.MethodInfo, h handler, params j
 		ctx, cancel := context.WithTimeout(ctx, time.Duration(p.limits.RequestTimeoutMS)*time.Millisecond)
 		defer cancel()
 		res, err := h(ctx, c, params)
+		if err == nil && m.Name == agent.MethodCmdBatch {
+			p.notePingPong(s, params)
+		}
 		// Only errors the agent could repeat unchanged trip the breaker;
 		// busy and restarting are expected to clear by themselves.
 		code := core.CodeOf(err)
@@ -300,29 +331,6 @@ func (c *conn) logFailure(method string, err error) {
 		args = append(args, "session", c.sess.id, "agent", c.sess.agentID)
 	}
 	c.p.log.Log(context.Background(), level, "agentapi: call failed", args...)
-}
-
-// audit writes one line of the append-only audit log: no parameters, so
-// no token ever reaches it.
-func (c *conn) audit(start time.Time, method string, err error) {
-	w := c.p.cfg.Audit
-	if w == nil {
-		return
-	}
-	line := struct {
-		Time    string         `json:"time"`
-		Session uint32         `json:"session,omitempty"`
-		Agent   string         `json:"agent,omitempty"`
-		Method  string         `json:"method"`
-		Code    core.ErrorCode `json:"code,omitempty"`
-	}{Time: start.Format(time.RFC3339Nano), Method: method, Code: core.CodeOf(err)}
-	if c.sess != nil {
-		line.Session, line.Agent = c.sess.id, c.sess.agentID
-	}
-	b, _ := json.Marshal(line)
-	c.p.auditMu.Lock()
-	_, _ = w.Write(append(b, '\n'))
-	c.p.auditMu.Unlock()
 }
 
 // decode reads a method's parameters, rejecting unknown fields.

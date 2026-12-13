@@ -24,6 +24,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -350,8 +351,17 @@ func buildAndVerify(t *testing.T, c *mcpClient) (before, after *image.NRGBA) {
 	for _, tl := range list.Tools {
 		names = append(names, tl.Name)
 	}
-	if got := strings.Join(names, ","); got != "help,session,schema,world,cmd,viewport,sim,assets,logs" {
-		t.Errorf("tools = %s", got)
+	// One tool per method group, in the order the groups first appear:
+	// the M2 tools first, then the groups later milestones add.
+	var groups []string
+	for _, m := range agent.Methods() {
+		if !slices.Contains(groups, m.Group()) {
+			groups = append(groups, m.Group())
+		}
+	}
+	got := strings.Join(names, ",")
+	if got != strings.Join(groups, ",") || !strings.HasPrefix(got, "help,session,schema,world,cmd,viewport,sim,assets,logs") {
+		t.Errorf("tools = %s, want %s", got, strings.Join(groups, ","))
 	}
 	// Every sim.* method of §10 is an op of the sim tool.
 	for _, tl := range list.Tools {

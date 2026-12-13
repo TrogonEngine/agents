@@ -50,6 +50,7 @@ type snapshotter interface {
 type simSnapshot struct {
 	id        string
 	tick      uint64
+	input     *core.InputSnapshot // a step-only world's own input
 	state     any
 	resources *core.ResourceCheckpoint
 }
@@ -93,7 +94,11 @@ func (p *Plugin) checkpoint(w *core.World, ws *worldState, id string) (*simSnaps
 	if err != nil {
 		return nil, errorf(core.CodeInvalid, "%s", err)
 	}
-	snap := &simSnapshot{id: id, tick: p.app.Clock().Tick(), resources: resources}
+	snap := &simSnapshot{id: id, tick: w.Tick(), resources: resources}
+	if w.StepOnly() {
+		in := w.Input().SaveSnapshot()
+		snap.input = &in
+	}
 	// The world plugin captures its own store. Only stand-in storage
 	// needs a separate copy.
 	if _, ok := ws.ents.(*storeEntities); !ok {
@@ -118,7 +123,7 @@ func (p *Plugin) markStart(w *core.World, ws *worldState) {
 // restore puts a checkpoint back; see the top of this file.
 func (p *Plugin) restore(w *core.World, ws *worldState, snap *simSnapshot) error {
 	for _, o := range p.app.Worlds() {
-		if o != w && o.Mode() == core.WorldPlay {
+		if !w.StepOnly() && o != w && o.Mode() == core.WorldPlay && !o.StepOnly() {
 			return errorf(core.CodeInvalid, "play world %q shares the clock this restore would rewind; destroy it first", o.Name())
 		}
 	}
@@ -130,7 +135,14 @@ func (p *Plugin) restore(w *core.World, ws *worldState, snap *simSnapshot) error
 			return &apiError{code: core.CodeInternal, msg: "restoring the checkpoint failed: " + err.Error()}
 		}
 	}
-	p.app.Clock().Restore(snap.tick)
+	if w.StepOnly() {
+		_ = w.SetTick(snap.tick) // its own tick; the App's clock is not touched
+		if snap.input != nil {
+			w.Input().RestoreSnapshot(*snap.input)
+		}
+	} else {
+		p.app.Clock().Restore(snap.tick)
+	}
 	ws.rev++
 	ws.ents.Each(func(id uuid.UUID) bool {
 		_ = ws.ents.SetEntityRevision(id, ws.rev)
@@ -143,7 +155,7 @@ func (p *Plugin) restore(w *core.World, ws *worldState, snap *simSnapshot) error
 
 // simResult fills the fields every sim.* result has.
 func (p *Plugin) simResult(w *core.World, ws *worldState, res *agent.SimResult) {
-	res.Tick, res.StateHash, res.Revision = p.app.Clock().Tick(), hashString(w.StateHash()), ws.rev
+	res.Tick, res.StateHash, res.Revision = w.Tick(), hashString(w.StateHash()), ws.rev
 }
 
 func (p *Plugin) simSnapshot(ctx context.Context, c *conn, params json.RawMessage) (any, error) {
@@ -253,13 +265,12 @@ func (p *Plugin) simRunUntil(ctx context.Context, c *conn, params json.RawMessag
 			if err != nil {
 				return err
 			}
-			clk := p.app.Clock()
 			if pred == nil {
 				if pred, err = p.compilePredicate(ws, &prm.Until); err != nil {
 					return err
 				}
 				p.markStart(w, ws)
-			} else if clk.Tick() < target {
+			} else if w.Tick() < target {
 				return nil // the requested tick has not run yet
 			} else {
 				res.Ran++
@@ -270,8 +281,7 @@ func (p *Plugin) simRunUntil(ctx context.Context, c *conn, params json.RawMessag
 				done = true
 				return nil
 			}
-			target = clk.Tick() + uint64(clk.RequestedTicks()) + 1
-			clk.RequestTicks(1)
+			target = requestTicks(w, 1)
 			return nil
 		})
 		if err != nil {
@@ -321,7 +331,7 @@ func (p *Plugin) simQuery(ctx context.Context, c *conn, params json.RawMessage) 
 			h := ws.holds(pred)
 			res.Holds = &h
 		}
-		res.Tick, res.StateHash = p.app.Clock().Tick(), hashString(w.StateHash())
+		res.Tick, res.StateHash = w.Tick(), hashString(w.StateHash())
 		return nil
 	})
 	return res, err

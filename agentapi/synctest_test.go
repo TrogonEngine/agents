@@ -146,7 +146,10 @@ func TestSynctestBreakerAndRates(t *testing.T) {
 		r.ok(agent.MethodWorldList, struct{}{}, nil)
 		r.ok(agent.MethodWorldList, struct{}{}, nil)
 		e = r.fail(agent.MethodWorldList, struct{}{}, core.CodeQuota)
-		if e.Data.RetryAfterMS != 250 {
+		// One call at 4 per second is 250 ms; the driver's idle wakeups may
+		// have let a millisecond or two of the bubble's clock pass since
+		// the bucket emptied.
+		if e.Data.RetryAfterMS < 245 || e.Data.RetryAfterMS > 250 {
 			t.Errorf("call bucket retry_after_ms %d, want 250 (one call at 4 per second)", e.Data.RetryAfterMS)
 		}
 		time.Sleep(time.Duration(e.Data.RetryAfterMS) * time.Millisecond)
@@ -158,8 +161,11 @@ func TestSynctestBreakerAndRates(t *testing.T) {
 		if e.Data.RetryAfterMS <= 0 {
 			t.Errorf("busy without retry_after_ms: %+v", e.Data)
 		}
+		// A lost connection keeps the lease for the resume grace period.
 		a.close()
 		time.Sleep(time.Duration(e.Data.RetryAfterMS) * time.Millisecond)
+		b.fail(agent.MethodCmdBatch, agent.BatchParams{World: "edit:doc", Commands: room()}, core.CodeBusy)
+		time.Sleep(agent.ResumeGraceSeconds * time.Second)
 		b.ok(agent.MethodCmdBatch, agent.BatchParams{World: "edit:doc", Commands: room()}, nil)
 	})
 }

@@ -65,9 +65,15 @@ func (gamePlugin) Build(app *core.App) error {
 			return err
 		}
 	}
-	log := &inputLog{}
-	app.SetResource[*inputLog](log)
+	// Each world keeps its own log, fed from its own input snapshot on
+	// the ticks it runs: a workspace's from its own input, any other play
+	// world's from the App's.
 	if err := app.AddWorldHooks(core.WorldHooks{Owner: "test.game", Create: func(w *core.World) error {
+		log := &inputLog{}
+		w.SetCheckpointResource[*inputLog](log, func() (func() error, error) {
+			saved := *log
+			return func() error { *log = saved; return nil }, nil
+		})
 		return w.AddStateHashSource("test.input", func(h *core.StateHasher) {
 			h.Uint64(log.presses)
 			h.Uint64(log.keys)
@@ -77,20 +83,24 @@ func (gamePlugin) Build(app *core.App) error {
 		return err
 	}
 	return app.AddSystem(core.FixedUpdate, core.System{
-		Name:      "test.read_input",
-		ReadsRes:  core.Types(core.T[*core.InputSnapshot]()),
-		WritesRes: core.Types(core.T[*inputLog]()),
+		Name:     "test.read_input",
+		ReadsRes: core.Types(core.T[*core.InputSnapshot]()),
 		Run: func(ctx *core.SystemCtx) {
-			in := ctx.MustResource[*core.InputSnapshot]()
-			l := ctx.MustResource[*inputLog]()
-			for code := range uint16(core.InputCodes) {
-				if in.Pressed(core.DeviceKeyboard, code) {
-					l.presses++
-					l.keys = l.keys*31 + uint64(code)*1000 + in.Tick()
+			for _, w := range app.Worlds() {
+				l, ok := w.Resource[*inputLog]()
+				if !ok || !w.Ticking() {
+					continue
 				}
+				in := w.InputSnapshot()
+				for code := range uint16(core.InputCodes) {
+					if in.Pressed(core.DeviceKeyboard, code) {
+						l.presses++
+						l.keys = l.keys*31 + uint64(code)*1000 + in.Tick()
+					}
+				}
+				dx, _ := in.Motion()
+				l.motionX += dx
 			}
-			dx, _ := in.Motion()
-			l.motionX += dx
 		},
 	})
 }
@@ -132,6 +142,21 @@ func newHarness(t *testing.T, cfg agentapi.Config, extra ...core.Plugin) *harnes
 		cfg.Tokens = testTokens()
 	}
 	cfg.StepOnly = true
+	return startHarness(t, cfg, extra...)
+}
+
+// newFreeHarness is newHarness with the App's clock running free, as in
+// the live editor: ticks happen whether or not an agent asks for them.
+func newFreeHarness(t *testing.T, cfg agentapi.Config, extra ...core.Plugin) *harness {
+	t.Helper()
+	if cfg.Tokens == nil {
+		cfg.Tokens = testTokens()
+	}
+	return startHarness(t, cfg, extra...)
+}
+
+func startHarness(t *testing.T, cfg agentapi.Config, extra ...core.Plugin) *harness {
+	t.Helper()
 	p := agentapi.NewPlugin(cfg)
 	app := core.NewApp(append([]core.Plugin{gamePlugin{}, p}, extra...)...)
 	if err := app.SetFrameConfig(core.FrameConfig{MaxTicksPerFrame: 100}); err != nil {

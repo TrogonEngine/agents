@@ -90,6 +90,15 @@ func TestArrayInstance(t *testing.T) {
 	}
 	prm.DryRun = false
 	c.ok(agent.MethodCmdBatch, prm, nil)
+	// Capture boxes name the instance's public root for every member.
+	for _, e := range []uuid.UUID{id(20), child} {
+		if root, ok := h.p.PrefabRootForTest(nil, e); !ok || root != id(20) {
+			t.Errorf("prefab root of %s: %s %v", e, root, ok)
+		}
+	}
+	if _, ok := h.p.PrefabRootForTest(nil, id(99)); ok {
+		t.Error("an entity outside any instance has a prefab root")
+	}
 	var tree agent.TreeResult
 	c.ok(agent.MethodWorldTree, agent.TreeParams{World: w, Components: []string{"worldtest.arrays"}}, &tree)
 	if len(tree.Entities) != 2 {

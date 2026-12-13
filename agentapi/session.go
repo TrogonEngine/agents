@@ -53,6 +53,7 @@ type session struct {
 	workspaces []string
 	leases     []string
 	closed     bool
+	ctl        sessionCtl // control.go
 }
 
 // author is the session's author on command batches.
@@ -203,6 +204,9 @@ func (p *Plugin) idemStore(agentID, key string, payload [32]byte, result json.Ra
 	p.idem[idemKey(agentID, key)] = &idemEntry{payload: payload, result: result, expires: now.Add(idemTTL)}
 }
 
+// constantEq compares two secrets in constant time.
+func constantEq(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
+
 // open authenticates a session.
 func (p *Plugin) open(params agent.OpenParams) (*session, error) {
 	if params.APIVersion != "" {
@@ -215,8 +219,7 @@ func (p *Plugin) open(params agent.OpenParams) (*session, error) {
 	var match *Token
 	for i := range p.tokens {
 		t := &p.tokens[i]
-		same := subtle.ConstantTimeCompare([]byte(t.Token), []byte(params.Token)) == 1
-		if same && t.AgentID == params.AgentID {
+		if constantEq(t.Token, params.Token) && t.AgentID == params.AgentID {
 			match = t
 		}
 	}
@@ -285,6 +288,9 @@ func (p *Plugin) close(s *session) {
 func (p *Plugin) lease(s *session, world string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if err := p.leaseCheck(s, world); err != nil {
+		return err
+	}
 	holder, held := p.leases[world]
 	if held && holder != s.id {
 		return &apiError{code: core.CodeBusy, msg: fmt.Sprintf("%s has another agent writer (session %d)", world, holder), retry: time.Second}
@@ -303,10 +309,12 @@ func (p *Plugin) sessionList() []agent.SessionInfo {
 	out := make([]agent.SessionInfo, 0, len(p.sessions))
 	for _, s := range p.sessions {
 		out = append(out, agent.SessionInfo{
-			Session: s.id,
-			AgentID: untrusted(s.agentID, "agent_id"),
-			Worlds:  slices.Clone(s.workspaces),
-			Leases:  slices.Clone(s.leases),
+			Session:  s.id,
+			AgentID:  untrusted(s.agentID, "agent_id"),
+			Worlds:   slices.Clone(s.workspaces),
+			Leases:   slices.Clone(s.leases),
+			Paused:   s.ctl.paused,
+			Detached: !s.ctl.detached.IsZero(),
 		})
 	}
 	slices.SortFunc(out, func(a, b agent.SessionInfo) int { return int(a.Session) - int(b.Session) })

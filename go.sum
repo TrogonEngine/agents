@@ -24,6 +24,8 @@ github.com/trogonengine/core v0.0.0-20261212223907-65a733c78d64 h1:owkmfnVbNKi7C
 github.com/trogonengine/core v0.0.0-20261212223907-65a733c78d64/go.mod h1:Xgz3teBFtGNYmsa78iYSgMdW5IkV7LLkfNw5L4nKEBY=
 github.com/trogonengine/editor v0.0.0-20261212224330-be0e07ddbdb3 h1:FnJNcRLFmxu7I7H4qTnSkRQIJIQfOXRCxHC5cUkmTuc=
 github.com/trogonengine/editor v0.0.0-20261212224330-be0e07ddbdb3/go.mod h1:r5AshZQq4wxZIVG5A276UiT94ZYogxpQfhzRSBlNAQY=
+github.com/trogonengine/playtest v0.0.0-20261212223907-54fdf2164d59 h1:6PV4FL/QOdCD4QcOsWEvKKHETtd6z/thhXLxoroN3pw=
+github.com/trogonengine/playtest v0.0.0-20261212223907-54fdf2164d59/go.mod h1:VS870eZsi2Yc8Szjls2XVKfP+edGVxL0Rq3S9iNa6HQ=
 github.com/trogonengine/render v0.0.0-20261212224027-e77aa1039cdd h1:OpzfZmnaaLIaJ9vMabeivLX0aHXjM+MWtjzrHWBOUcU=
 github.com/trogonengine/render v0.0.0-20261212224027-e77aa1039cdd/go.mod h1:cSqjzKWldQ/s9yIY1nK1Hq6hzRw4h6ZY17ZTK50hsX0=
 golang.org/x/sys v0.47.0 h1:o7XGOvZQCADBQQ4Y7VNq2dRWQR7JmOUW8Kxx4ZsNgWs=

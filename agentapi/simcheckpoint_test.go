@@ -208,19 +208,24 @@ func TestSimRunUntilAndQuery(t *testing.T) {
 
 func ptr[T any](v T) *T { return &v }
 
-// TestSimRestoreSharedClock: worlds share the App's clock in Stage A, so a
-// restore, which rewinds it, is refused while another play world exists.
-func TestSimRestoreSharedClock(t *testing.T) {
+// TestSimRestoreOwnTick: a workspace is step-only and counts its own
+// ticks, so restoring one rewinds only it: another workspace keeps its
+// tick and hash, and stepping the first does not move the second.
+func TestSimRestoreOwnTick(t *testing.T) {
 	h := newHarness(t, agentapi.Config{Limits: agent.Limits{MaxPlayWorlds: 2, MaxWorkspaces: 2}})
 	c := h.session("a", tokenA)
 	c.ok(agent.MethodWorldCreate, agent.CreateWorldParams{World: "ws:one"}, nil)
-	var s agent.SimResult
+	var s, r, two, after agent.SimResult
 	c.ok(agent.MethodSimSnapshot, agent.SnapshotParams{World: "ws:one"}, &s)
 	c.ok(agent.MethodWorldCreate, agent.CreateWorldParams{World: "ws:two"}, nil)
-	e := c.fail(agent.MethodSimRestore, agent.RestoreParams{World: "ws:one", Snapshot: s.Snapshot}, core.CodeInvalid)
-	if !strings.Contains(e.Message, "ws:two") {
-		t.Errorf("message %q does not name the other play world", e.Message)
+	c.ok(agent.MethodSimStep, agent.StepParams{World: "ws:two", Ticks: 4}, &two)
+	c.ok(agent.MethodSimStep, agent.StepParams{World: "ws:one", Ticks: 3}, nil)
+	c.ok(agent.MethodSimRestore, agent.RestoreParams{World: "ws:one", Snapshot: s.Snapshot}, &r)
+	if r.Tick != s.Tick || r.StateHash != s.StateHash {
+		t.Errorf("restore: tick %d hash %s, want the snapshot's %d %s", r.Tick, r.StateHash, s.Tick, s.StateHash)
 	}
-	c.ok(agent.MethodWorldDestroy, agent.WorldParams{World: "ws:two"}, nil)
-	c.ok(agent.MethodSimRestore, agent.RestoreParams{World: "ws:one", Snapshot: s.Snapshot}, nil)
+	c.ok(agent.MethodSimStateHash, agent.WorldParams{World: "ws:two"}, &after)
+	if two.Tick != 4 || after.Tick != 4 || after.StateHash != two.StateHash {
+		t.Errorf("ws:two moved: stepped to %d (%s), now %d (%s)", two.Tick, two.StateHash, after.Tick, after.StateHash)
+	}
 }

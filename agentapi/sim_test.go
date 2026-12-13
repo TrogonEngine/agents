@@ -17,7 +17,12 @@ import (
 // scenario drives one workspace through batches, injected input and
 // steps, and returns the state hash after every step.
 func scenario(t *testing.T, keys []uint16) []string {
-	h := newHarness(t, agentapi.Config{})
+	return scenarioOn(t, newHarness(t, agentapi.Config{}), keys, func() {})
+}
+
+// scenarioOn is scenario on h; between runs after every injection, before
+// the step that should apply it.
+func scenarioOn(t *testing.T, h *harness, keys []uint16, between func()) []string {
 	c := h.session("a", tokenA)
 	c.ok(agent.MethodWorldCreate, agent.CreateWorldParams{World: "ws:run", Seed: 42}, nil)
 	var hashes []string
@@ -38,10 +43,12 @@ func scenario(t *testing.T, keys []uint16) []string {
 			{Kind: "press", Device: "keyboard", Code: k},
 			{Kind: "motion", Device: "mouse", X: float32(i) + 0.5},
 		}}, nil)
+		between()
 		step(1)
 		c.ok(agent.MethodSimInjectInput, agent.InjectParams{World: "ws:run", Events: []agent.InputEvent{
 			{Kind: "release", Device: "keyboard", Code: k},
 		}}, nil)
+		between()
 		c.ok(agent.MethodCmdBatch, agent.BatchParams{World: "ws:run", Commands: []agent.BatchCommand{
 			{Op: agent.OpSet, Entity: id(6), Component: "test.transform", Field: "position", Value: raw([3]float32{float32(i), 2.5, 0})},
 			{Op: agent.OpAdd, Entity: id(6), Component: "test.health", Values: map[string]json.RawMessage{"hp": raw(10 * i)}},
@@ -87,6 +94,57 @@ func TestSimDeterminism(t *testing.T) {
 		if diverged := i >= len(first)-3; same == diverged {
 			t.Errorf("step %d: same hash = %t; only the last key differs", i, same)
 		}
+	}
+}
+
+// TestSimDeterminismFreeClock: with the App's clock running free, as in
+// the live editor, and a human pressing keys on the App's input
+// throughout, the workspace gives the same hashes as with the clock
+// paused: injected input lands on the workspace's own steps, never on a
+// free tick, and the human's never reaches it. The human's input still
+// applies to the App.
+func TestSimDeterminismFreeClock(t *testing.T) {
+	keys := []uint16{0x04, 0x1A, 0x16, 0x07}
+	paused := scenario(t, keys)
+	h := newFreeHarness(t, agentapi.Config{})
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() { // the human
+		defer close(done)
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			case <-time.After(time.Millisecond):
+			}
+			kind := core.InputPress
+			if i%2 == 1 {
+				kind = core.InputRelease
+			}
+			h.app.Input().Push(core.InputEvent{Kind: kind, Device: core.DeviceKeyboard, Code: 0x2C, Source: core.SourceHardware})
+		}
+	}()
+	// Free ticks pass between each injection and the step meant to
+	// apply it.
+	free := scenarioOn(t, h, keys, func() { time.Sleep(40 * time.Millisecond) })
+	close(stop)
+	<-done
+	if len(free) != len(paused) {
+		t.Fatalf("%d and %d hashes", len(free), len(paused))
+	}
+	for i := range paused {
+		if free[i] != paused[i] {
+			t.Fatalf("step %d: hash %s with the clock running free, %s paused", i, free[i], paused[i])
+		}
+	}
+	var appTick uint64
+	var accepted core.SourceMask
+	onApp(t, h, func() { appTick, accepted = h.app.Clock().Tick(), h.app.Input().Accepted() })
+	if want := uint64(3 + 8*len(keys)); appTick < want+uint64(2*len(keys)) {
+		t.Errorf("the App ran %d ticks; the test needs free ticks beyond the workspace's %d", appTick, want)
+	}
+	if !accepted.Has(core.SourceHardware) {
+		t.Error("injecting into the workspace masked the human's input")
 	}
 }
 
