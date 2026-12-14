@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/trogonengine/core"
+	"github.com/trogonengine/core/contracts/agent"
 	"github.com/trogonengine/playtest"
 )
 
@@ -26,6 +27,53 @@ type Scenarios struct {
 	// [playtest.Suite.RunData]), with the mutation check when fault is
 	// set. Its error is for an invalid request or cancellation only.
 	Run func(ctx context.Context, name string, data []byte, fault bool) (playtest.Case, *playtest.Fault, error)
+
+	// Snapshot and RunFiles let test.run and test.save run a scenario in
+	// an agent's workspace (blueprint §16.8: a scenario "names its world
+	// (a workspace, never an edit world)"), so the agent checks what it
+	// built before it merges. Snapshot is called on the App goroutine
+	// with the workspace's authored world and returns the project files
+	// that world stands for, such as {"depot.scene": ...}. RunFiles runs
+	// as Run does, with those files in place of the project's. A host
+	// that sets neither runs scenarios against its project files only.
+	Snapshot func(w *core.World) (map[string][]byte, error)
+	RunFiles func(ctx context.Context, name string, data []byte, fault bool, files map[string][]byte) (playtest.Case, *playtest.Fault, error)
+}
+
+// runner returns how to run scenarios for a call: against the project's
+// files, or, when world names a workspace, against the files the
+// workspace's authored world stands for. The workspace must belong to the
+// calling session.
+func (p *Plugin) runner(ctx context.Context, c *conn, s *Scenarios, name string) (func(ctx context.Context, name string, data []byte, fault bool) (playtest.Case, *playtest.Fault, error), error) {
+	if name == "" {
+		return s.Run, nil
+	}
+	if kind, _, ok := agent.ParseWorld(name); !ok || kind != agent.WorldWorkspace {
+		return nil, errorf(core.CodeInvalid, "scenarios run in a workspace, ws:<id>, or against the project's files; %q is neither", name)
+	}
+	if s.Snapshot == nil || s.RunFiles == nil {
+		return nil, errorf(core.CodeNotFound, "this host runs scenarios against its project files only; omit world")
+	}
+	var files map[string][]byte
+	err := p.do(ctx, func() error {
+		w, ws, err := p.world(name)
+		if err != nil {
+			return err
+		}
+		if ws.owner != c.sess.id {
+			return errorf(core.CodeDenied, "workspace %s belongs to another session", name)
+		}
+		if files, err = s.Snapshot(w); err != nil {
+			return errorf(core.CodeInvalid, "cannot write %s out for the scenario: %v", name, err)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context, n string, data []byte, fault bool) (playtest.Case, *playtest.Fault, error) {
+		return s.RunFiles(ctx, n, data, fault, files)
+	}, nil
 }
 
 // maxScenarioNames caps the scenarios of one test.run.
@@ -53,12 +101,13 @@ func (p *Plugin) scenarios() (*Scenarios, error) {
 }
 
 // testRun runs saved scenarios by name, or one inline scenario.
-func (p *Plugin) testRun(ctx context.Context, _ *conn, params json.RawMessage) (any, error) {
+func (p *Plugin) testRun(ctx context.Context, cn *conn, params json.RawMessage) (any, error) {
 	in, err := decode[struct {
 		Names      []string        `json:"names"`
 		Scenario   json.RawMessage `json:"scenario"`
 		Name       string          `json:"name"`
 		CheckFault bool            `json:"check_fault"`
+		World      string          `json:"world"`
 	}](params)
 	if err != nil {
 		return nil, err
@@ -76,11 +125,17 @@ func (p *Plugin) testRun(ctx context.Context, _ *conn, params json.RawMessage) (
 	case inline && in.Name == "":
 		in.Name = "inline"
 	}
+	runScenario, err := p.runner(ctx, cn, s, in.World)
+	if err != nil {
+		return nil, err
+	}
 	var out struct {
+		World   string           `json:"world,omitempty"`
 		Results []scenarioResult `json:"results"`
 	}
+	out.World = in.World
 	run := func(name string, data []byte) error {
-		c, f, err := s.Run(ctx, name, data, in.CheckFault)
+		c, f, err := runScenario(ctx, name, data, in.CheckFault)
 		if err != nil {
 			return scenarioError(ctx, err)
 		}
@@ -109,11 +164,12 @@ func (p *Plugin) testRun(ctx context.Context, _ *conn, params json.RawMessage) (
 
 // testSave checks a new scenario and saves it: it must pass, and fail
 // under its own mutation (blueprint §15.10).
-func (p *Plugin) testSave(ctx context.Context, _ *conn, params json.RawMessage) (any, error) {
+func (p *Plugin) testSave(ctx context.Context, cn *conn, params json.RawMessage) (any, error) {
 	in, err := decode[struct {
 		Name     string          `json:"name"`
 		Scenario json.RawMessage `json:"scenario"`
 		Replace  bool            `json:"replace"`
+		World    string          `json:"world"`
 	}](params)
 	if err != nil {
 		return nil, err
@@ -137,7 +193,11 @@ func (p *Plugin) testSave(ctx context.Context, _ *conn, params json.RawMessage) 
 	if _, err := root.Lstat(path); err == nil && !in.Replace {
 		return nil, errorf(core.CodeConflict, "scenario %q exists; pass replace to overwrite it", in.Name)
 	}
-	c, f, err := s.Run(ctx, in.Name, in.Scenario, true)
+	runScenario, err := p.runner(ctx, cn, s, in.World)
+	if err != nil {
+		return nil, err
+	}
+	c, f, err := runScenario(ctx, in.Name, in.Scenario, true)
 	if err != nil {
 		return nil, scenarioError(ctx, err)
 	}

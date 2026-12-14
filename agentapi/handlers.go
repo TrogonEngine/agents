@@ -12,7 +12,7 @@ import (
 )
 
 // GuideVersion versions the text of help.guide.
-const GuideVersion = "2026-12-11.3"
+const GuideVersion = "2026-12-14.1"
 
 // guideText is help.guide's text, distilled from docs/guides/conventions.md
 // (the seed the blueprint names) and §10. Keep it short: every byte costs
@@ -63,6 +63,7 @@ Repeating the same failing call trips a circuit breaker (quota).
 
 TESTING
 - Determinism: compare state hashes only within one run. Assert semantic predicates, not pixels.
+- test.run with world "ws:<id>" runs a scenario against what you built in your workspace, before you merge; test.save with that world saves it once it passes and fails under its mutation.
 `
 
 func methodLines(filter func(agent.MethodInfo) bool) []agent.MethodLine {
