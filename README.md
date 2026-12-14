@@ -2,6 +2,8 @@
 
 Request [scene edits, playtest explanations and test suggestions](proposal) through Codex or Claude Code. Each CLI handles its own credentials.
 
+[Review concurrent proposals](review) against a changing scene. Stale proposals are refused until they are compared again. Proposals can be cancelled, and undo works per author. Every step goes to an audit trail.
+
 Use `-tags agentapi` to include the [local API](agentapi) and [MCP bridge](cmd/mcp-bridge) in tests.
 
 Go 1.27.1 · `GOWORK=off CGO_ENABLED=0 go test -short ./...`
