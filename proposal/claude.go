@@ -78,8 +78,12 @@ func runClaude(parent context.Context, prompt string) ([]byte, error) {
 	if err != nil {
 		return nil, errors.New("Claude Code failed. Check CLI version and sign-in with claude auth status")
 	}
+	return claudeResult(out)
+}
 
-	// Keep error messages, costs and account metadata out of the editor.
+// claudeResult extracts the final answer from the CLI's JSON envelope.
+// Keep error messages, costs and account metadata out of the editor.
+func claudeResult(out []byte) ([]byte, error) {
 	var msg struct {
 		Type    string `json:"type"`
 		Subtype string `json:"subtype"`

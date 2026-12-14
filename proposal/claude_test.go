@@ -39,6 +39,17 @@ func fakeClaude() error {
 		return err
 	}
 	prompt := string(data)
+	if strings.HasPrefix(prompt, suggestInstructions) {
+		if want, _ := SuggestBrief(lampsRequest()); prompt != want {
+			return errors.New("unexpected suggestion brief")
+		}
+		reply, err := fakeReply()
+		if err != nil {
+			return err
+		}
+		_, err = os.Stdout.Write(reply)
+		return err
+	}
 	request := exampleRequest()
 	request.Evidence = "gate open at tick 65"
 	brief, _ := Brief(request)

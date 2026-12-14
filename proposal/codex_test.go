@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -31,7 +32,26 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	// No test may reach a provider. Hide any installed codex or claude and
+	// fail on any HTTP request. Tests install fake CLIs per test.
+	os.Setenv("PATH", "")
+	http.DefaultTransport = noNetwork{}
 	os.Exit(m.Run())
+}
+
+type noNetwork struct{}
+
+func (noNetwork) RoundTrip(r *http.Request) (*http.Response, error) {
+	panic("test attempted a network request to " + r.URL.Host)
+}
+
+// fakeReply is the recorded reply the test placed beside the fake CLI.
+func fakeReply() ([]byte, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	return os.ReadFile(filepath.Join(filepath.Dir(exe), "reply"))
 }
 
 func fakeCLI() error {
@@ -57,6 +77,17 @@ func fakeCLI() error {
 		return err
 	}
 	in := string(b)
+	if strings.HasPrefix(in, suggestInstructions) {
+		if want, _ := SuggestBrief(lampsRequest()); in != want {
+			return errors.New("unexpected suggestion brief")
+		}
+		reply, err := fakeReply()
+		if err != nil {
+			return err
+		}
+		i := slices.Index(args, "--output-last-message")
+		return os.WriteFile(args[i+1], reply, 0600)
+	}
 	reply := examplePlan
 	brief, _ := Brief(exampleRequest())
 	switch {
@@ -83,7 +114,7 @@ func fakeCLI() error {
 	return os.WriteFile(args[i+1], []byte(reply), 0600)
 }
 
-func installFake(t *testing.T, name string) {
+func installFake(t *testing.T, name string) string {
 	t.Helper()
 	bin := t.TempDir()
 	exe, err := os.Executable()
@@ -104,6 +135,7 @@ func installFake(t *testing.T, name string) {
 	for _, k := range []string{"TROGON_SECRET", "OPENAI_API_KEY", "CODEX_THREAD_ID"} {
 		t.Setenv(k, "secret-marker")
 	}
+	return bin
 }
 
 func TestCodex(t *testing.T) {
