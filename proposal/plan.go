@@ -193,18 +193,25 @@ func Parse(data []byte, r Request) (Plan, error) {
 	if err := json.Unmarshal(data, &p, json.RejectUnknownMembers(true)); err != nil {
 		return Plan{}, errors.New("expected a JSON proposal with known fields and three numbers per vector")
 	}
-	d := jsontext.NewDecoder(bytes.NewReader(data))
-	for {
-		t, err := d.ReadToken()
-		if err == io.EOF {
-			break
-		}
-		if err != nil || t.Kind() == 'n' {
-			return Plan{}, errors.New("omit unchanged properties instead of using null")
-		}
+	if hasNull(data) {
+		return Plan{}, errors.New("omit unchanged properties instead of using null")
 	}
 	if err := p.Validate(r); err != nil {
 		return Plan{}, err
 	}
 	return p, nil
+}
+
+// hasNull reports an explicit null or unreadable token anywhere in data.
+func hasNull(data []byte) bool {
+	d := jsontext.NewDecoder(bytes.NewReader(data))
+	for {
+		t, err := d.ReadToken()
+		if err == io.EOF {
+			return false
+		}
+		if err != nil || t.Kind() == 'n' {
+			return true
+		}
+	}
 }
