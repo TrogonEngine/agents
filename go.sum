@@ -24,6 +24,8 @@ github.com/trogonengine/gpu v0.0.0-20261214042956-d54f58316b9b h1:MmKYMUy/b0cve3
 github.com/trogonengine/gpu v0.0.0-20261214042956-d54f58316b9b/go.mod h1:hV/7dkOSJlHRX8Dbas3/Thj2jxI2zyJ+b37mtabTjhU=
 github.com/trogonengine/playtest v0.1.0-alpha.2 h1:uoF6vp4sBN9VpM9G4MRSf0TW+ggpeTg3UrIMCCmnTqQ=
 github.com/trogonengine/playtest v0.1.0-alpha.2/go.mod h1:VS870eZsi2Yc8Szjls2XVKfP+edGVxL0Rq3S9iNa6HQ=
+github.com/trogonengine/procedural v0.1.0-alpha.2 h1:uyifHn9glZV7zTOlk4V4i6S00wfX92aUzxIoFeLHuJo=
+github.com/trogonengine/procedural v0.1.0-alpha.2/go.mod h1:VMcauoXTnoqTDyymeDq9yPJuHY6yhsq5q8lZ4u591PQ=
 github.com/trogonengine/render v0.0.0-20261213015112-2f7d738f8449 h1:gwJAQ1XPRcdji17b8sQQLsTJc2pivEBjCtNxH5iRRRA=
 github.com/trogonengine/render v0.0.0-20261213015112-2f7d738f8449/go.mod h1:jXHyJ/X9GoUEEF1GkY8LugXT9USjqU1eaM/cRk+4WdU=
 github.com/trogonengine/shader v0.22.9-0.20261214023147-7d50e350bfcd h1:PGVN7Qw06bYaVfbBWWTHi09NhO35iMA1yMJoO3IJDB0=
