@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.1.0-alpha.5 - 2026-12-14
+
+### Added
+
+- feat(agentapi): run and save scenarios in an agent's workspace ([#14](https://github.com/TrogonEngine/agents/pull/14))
+- feat(graphedit): compare procedural graph edit proposals across fixed seeds ([#11](https://github.com/TrogonEngine/agents/pull/11))
+- feat(review): review concurrent proposals against a changing scene ([#10](https://github.com/TrogonEngine/agents/pull/10))
+
+[Full comparison](https://github.com/TrogonEngine/agents/compare/v0.1.0-alpha.4...v0.1.0-alpha.5)
+
 ## v0.1.0-alpha.4 - 2026-12-14
 
 ### Changed
