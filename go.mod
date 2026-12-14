@@ -9,6 +9,7 @@ require (
 	github.com/trogonengine/core v0.0.0-20261213010916-26ec47ad9a0d
 	github.com/trogonengine/editor v0.0.0-20261213023808-dc21b0b2b128
 	github.com/trogonengine/playtest v0.1.0-alpha.2
+	github.com/trogonengine/procedural v0.1.0-alpha.2
 	github.com/trogonengine/render v0.0.0-20261213015112-2f7d738f8449
 )
 

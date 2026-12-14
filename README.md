@@ -4,6 +4,8 @@ Request [scene edits, playtest explanations and test suggestions](proposal) thro
 
 [Review concurrent proposals](review) against a changing scene. Stale proposals are refused until they are compared again. Proposals can be cancelled, and undo works per author. Every step goes to an audit trail.
 
+Compare [procedural graph edits](graphedit) across fixed seeds before approving them.
+
 Use `-tags agentapi` to include the [local API](agentapi) and [MCP bridge](cmd/mcp-bridge) in tests.
 
 Go 1.27.1 · `GOWORK=off CGO_ENABLED=0 go test -short ./...`
