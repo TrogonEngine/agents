@@ -6,15 +6,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"uuid"
 
 	"github.com/trogonengine/agents/agentapi"
 	"github.com/trogonengine/core"
 	"github.com/trogonengine/core/contracts/agent"
+	"github.com/trogonengine/core/contracts/world"
+	store "github.com/trogonengine/core/world"
 	"github.com/trogonengine/playtest"
 )
 
@@ -192,4 +196,84 @@ func TestTestScenarioAccess(t *testing.T) {
 	tokens := append(testTokens(), agentapi.Token{AgentID: "w", Token: tokenW, Scopes: []agent.Scope{agent.ScopeRead, agent.ScopeFiles}})
 	h = newHarness(t, agentapi.Config{Tokens: tokens})
 	h.session("w", tokenW).fail(agent.MethodTestSave, map[string]any{"name": "x", "scenario": json.RawMessage(`{}`)}, core.CodeNotFound)
+}
+
+// TestTestRunInWorkspace: with world, test.run and test.save run the
+// scenario against the workspace's authored content (blueprint §16.8),
+// which the host writes out with Scenarios.Snapshot; edits there reach the
+// run before any merge, and another session's workspace is refused.
+func TestTestRunInWorkspace(t *testing.T) {
+	dir := t.TempDir()
+	suite := testSuite()
+	project := map[string][]byte{"room.scene": []byte("project")}
+	var seen [][]byte
+	scenarios := &agentapi.Scenarios{
+		Dir: dir,
+		Run: func(ctx context.Context, name string, data []byte, fault bool) (playtest.Case, *playtest.Fault, error) {
+			seen = append(seen, project["room.scene"])
+			return suite.RunData(ctx, name, data)
+		},
+		Snapshot: func(w *core.World) (map[string][]byte, error) {
+			st, _ := world.StoreOf(w)
+			e, ok := st.Lookup(uuid.MustParse(wsDoor))
+			if !ok {
+				return nil, errors.New("no door")
+			}
+			x := st.Get(e, world.TransformComponentID).(*world.Transform).Position[0]
+			return map[string][]byte{"room.scene": fmt.Appendf(nil, "%s door x %g", w.Name(), x)}, nil
+		},
+		RunFiles: func(ctx context.Context, name string, data []byte, fault bool, files map[string][]byte) (playtest.Case, *playtest.Fault, error) {
+			seen = append(seen, files["room.scene"])
+			s := suite
+			if !fault {
+				s.CheckFault = nil
+			}
+			return s.RunData(ctx, name, data)
+		},
+	}
+	files := append(allScopes(), agent.ScopeFiles)
+	tokens := []agentapi.Token{{AgentID: "a", Token: tokenA, Scopes: files}, {AgentID: "b", Token: tokenB, Scopes: files}}
+	h := newHarness(t, agentapi.Config{Tokens: tokens, Scenarios: scenarios}, store.New())
+	openDoc(t, h)
+	a, b := h.session("a", tokenA), h.session("b", tokenB)
+	a.ok(agent.MethodWorkspaceFork, agent.ForkParams{World: "edit:room.scene", Workspace: "ws:a"}, nil)
+	a.ok(agent.MethodCmdBatch, agent.BatchParams{World: "ws:a", Commands: []agent.BatchCommand{setDoor(4)}}, nil)
+
+	scenario := json.RawMessage(`{"ticks":5,"mutation":"break"}`)
+	var out struct {
+		World   string
+		Results []scenarioResult
+	}
+	a.ok(agent.MethodTestRun, map[string]any{"scenario": scenario, "name": "walk", "world": "ws:a", "check_fault": true}, &out)
+	if out.World != "ws:a" || len(out.Results) != 1 || !out.Results[0].Passed {
+		t.Fatalf("test.run in ws:a: %+v", out)
+	}
+	// Without world the project's files run; with it, the workspace's.
+	a.ok(agent.MethodTestRun, map[string]any{"scenario": scenario, "name": "walk"}, nil)
+	if len(seen) != 2 || string(seen[0]) != "ws:a door x 4" || string(seen[1]) != "project" {
+		t.Fatalf("files the runs saw: %q", seen)
+	}
+
+	var saved struct{ Saved string }
+	a.ok(agent.MethodTestSave, map[string]any{"name": "walk", "scenario": scenario, "world": "ws:a"}, &saved)
+	if got, err := os.ReadFile(filepath.Join(dir, "walk.json")); err != nil || saved.Saved != "walk.json" || string(got) != string(scenario) {
+		t.Fatalf("test.save in ws:a: %+v %q %v", saved, got, err)
+	}
+	if string(seen[len(seen)-1]) != "ws:a door x 4" {
+		t.Fatalf("test.save ran against %q", seen[len(seen)-1])
+	}
+
+	// Only the owner runs in its workspace; edit worlds and unknown
+	// workspaces are refused.
+	b.fail(agent.MethodTestRun, map[string]any{"scenario": scenario, "world": "ws:a"}, core.CodeDenied)
+	b.fail(agent.MethodTestSave, map[string]any{"name": "x", "scenario": scenario, "world": "ws:a"}, core.CodeDenied)
+	a.fail(agent.MethodTestRun, map[string]any{"scenario": scenario, "world": "edit:room.scene"}, core.CodeInvalid)
+	a.fail(agent.MethodTestRun, map[string]any{"scenario": scenario, "world": "ws:none"}, core.CodeNotFound)
+}
+
+// TestTestRunInWorkspaceUnsupported: a host without Snapshot runs
+// scenarios against its project files only.
+func TestTestRunInWorkspaceUnsupported(t *testing.T) {
+	c, _ := scenarioHarness(t)
+	c.fail(agent.MethodTestRun, map[string]any{"scenario": json.RawMessage(`{"ticks":1}`), "world": "ws:a"}, core.CodeNotFound)
 }
