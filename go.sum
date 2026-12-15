@@ -18,8 +18,8 @@ github.com/trogonengine/assets v0.0.0-20261213031254-d59ef9b8f239 h1:psT3CHkDGeU
 github.com/trogonengine/assets v0.0.0-20261213031254-d59ef9b8f239/go.mod h1:v3nN+olUn0bxAqvXfqPi6aTyWOgc2Dzbzv/NqX5o6PE=
 github.com/trogonengine/core v0.0.0-20261213010916-26ec47ad9a0d h1:S6UP+U2F2c1mjwNweJwzWMZX12vn8/2Ogw19BNuZnTQ=
 github.com/trogonengine/core v0.0.0-20261213010916-26ec47ad9a0d/go.mod h1:Xgz3teBFtGNYmsa78iYSgMdW5IkV7LLkfNw5L4nKEBY=
-github.com/trogonengine/editor v0.1.0-alpha.4.0.20261215163526-5b597bbd53cc h1:osRhHZXuYBPBAPUhq9ulYvRGzCGF4sxNYMhBvdf4Zmg=
-github.com/trogonengine/editor v0.1.0-alpha.4.0.20261215163526-5b597bbd53cc/go.mod h1:mqR+JdDYFja5iFocusdx+Mqrt0l93F3R+viNsBUpwOw=
+github.com/trogonengine/editor v0.1.0-alpha.4.0.20261215172716-1e5433d22637 h1:OiqAMQpu/MZDDEi0XTVAA+092e7JbLzYOFYd/6KMmnE=
+github.com/trogonengine/editor v0.1.0-alpha.4.0.20261215172716-1e5433d22637/go.mod h1:Yzletisf/ESvxzC4hFBdSK2/Tl5YkJo2xw/8bDfRBl8=
 github.com/trogonengine/goffi v0.6.9-0.20261215015804-0008ff855f52 h1:URe3aXv43SZAIFoiXyU/Uf7Age4BpAE5ZMI7r7NT9fM=
 github.com/trogonengine/goffi v0.6.9-0.20261215015804-0008ff855f52/go.mod h1:AsD9egBMHyxyw3kzhBr1BKsmd+fgwitZ7tapj+pN/UM=
 github.com/trogonengine/gpu v0.0.0-20261215163406-431d74e736a7 h1:WCzyY5K79AqkI9r5Oo3AiyMLRI+JugBGzLIsxGZdu/I=
