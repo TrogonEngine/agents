@@ -140,6 +140,21 @@ type Config struct {
 	// Farm, if set, serves sim.farm: one scenario over many seeds.
 	Farm *Farm
 
+	// ReloadScene, if set, reloads the clean document d, whose file now has
+	// the SHA-256 digest, for scene.reload. A host with a view of the
+	// document sets it, to refuse with [checkout.ErrBusy] while the human
+	// is in the middle of an edit and to refresh the view afterwards. Nil
+	// uses [document.Document.InspectExternal], which the hook must end in
+	// too. It runs on the App goroutine.
+	ReloadScene func(d *document.Document, digest [32]byte) error
+	// ReloadAssets, if set, serves assets.reload: it imports the sources at
+	// paths (slash-separated, below AssetRoot, sorted) again, invalidates
+	// what was loaded from them and returns the GUIDs it invalidated. It
+	// runs on the calling connection's goroutine, one call at a time, so it
+	// must be safe beside the App goroutine. An error leaves the loaded
+	// assets as they were.
+	ReloadAssets func(ctx context.Context, paths []string) ([]uuid.UUID, error)
+
 	// PrefabRoot, if set, returns the root entity of the prefab instance
 	// an entity of w belongs to, for the prefab_root of capture boxes.
 	PrefabRoot func(w *core.World, id uuid.UUID) (uuid.UUID, bool)
@@ -176,6 +191,8 @@ func DefaultLimits() agent.Limits {
 		RequestTimeoutMS:  60_000,
 		MaxLogRecords:     500,
 		MaxFarmSeeds:      1024,
+		MaxJobs:           2,
+		JobTimeoutMS:      30 * 60_000,
 		Calls:             agent.Rate{PerSecond: 200, Burst: 400},
 		Commands:          agent.Rate{PerSecond: 50_000, Burst: 200_000},
 		Entities:          agent.Rate{PerSecond: 10_000, Burst: 50_000},
@@ -208,6 +225,10 @@ func withDefaults(l agent.Limits) agent.Limits {
 	pick(&l.MaxPlayWorlds, d.MaxPlayWorlds)
 	pick(&l.MaxLogRecords, d.MaxLogRecords)
 	pick(&l.MaxFarmSeeds, d.MaxFarmSeeds)
+	pick(&l.MaxJobs, d.MaxJobs)
+	if l.JobTimeoutMS <= 0 {
+		l.JobTimeoutMS = d.JobTimeoutMS
+	}
 	if l.RequestTimeoutMS <= 0 {
 		l.RequestTimeoutMS = d.RequestTimeoutMS
 	}
@@ -271,6 +292,8 @@ type Plugin struct {
 	drained    chan struct{} // closed when inflight falls to 0 while Drain waits
 	auditMu    sync.Mutex
 	planTokens document.Plans // plan.go; used on the App goroutine
+	nextJob    atomic.Uint64  // jobs.go
+	reloading  atomic.Bool    // reload.go: an assets.reload is running
 }
 
 // NewPlugin returns the agent API plugin.

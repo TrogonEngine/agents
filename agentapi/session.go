@@ -54,6 +54,8 @@ type session struct {
 	leases     []string
 	closed     bool
 	ctl        sessionCtl // control.go
+
+	jobs jobTable // jobs.go; it has its own lock, taken after Plugin.mu
 }
 
 // author is the session's author on command batches.
@@ -246,8 +248,8 @@ func (p *Plugin) open(params agent.OpenParams) (*session, error) {
 	return s, nil
 }
 
-// close ends a session: its leases are released and its workspaces are
-// destroyed at the next safe point (blueprint §10, Lifecycle).
+// close ends a session: its jobs are cancelled, its leases are
+// released and its workspaces are destroyed at the next safe point (blueprint §10, Lifecycle).
 func (p *Plugin) close(s *session) {
 	p.mu.Lock()
 	if s.closed {
@@ -263,6 +265,7 @@ func (p *Plugin) close(s *session) {
 	}
 	ws := slices.Clone(s.workspaces)
 	p.mu.Unlock()
+	s.jobs.close()
 	if len(ws) == 0 || p.app == nil {
 		return
 	}

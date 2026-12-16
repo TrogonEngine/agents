@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/trogonengine/core"
+	"github.com/trogonengine/core/contracts/agent"
 	"github.com/trogonengine/playtest"
 )
 
@@ -48,13 +49,15 @@ type farmSeed struct {
 	Crashed bool `json:"crashed,omitempty"`
 }
 
-// simFarm runs a saved or inline scenario over seeds.
+// simFarm runs a saved or inline scenario over seeds, within the call or
+// as a job.
 func (p *Plugin) simFarm(ctx context.Context, c *conn, params json.RawMessage) (any, error) {
 	in, err := decode[struct {
 		Name     string          `json:"name"`
 		Scenario json.RawMessage `json:"scenario"`
 		Seeds    []uint64        `json:"seeds"`
 		Workers  int             `json:"workers"`
+		Job      bool            `json:"job"` // run as a job (jobs.go)
 	}](params)
 	if err != nil {
 		return nil, err
@@ -94,17 +97,31 @@ func (p *Plugin) simFarm(ctx context.Context, c *conn, params json.RawMessage) (
 			return nil, scenarioError(ctx, err)
 		}
 	}
+	if in.Job { // refuse before charging
+		if err := c.sess.jobs.room(p.limits.MaxJobs, p.now()); err != nil {
+			return nil, err
+		}
+	}
 	// Each seed is a world of its own: charge them all before any starts.
 	if err := c.sess.ticks.take(max(min(per, 1<<40), 1)*int64(len(in.Seeds)), p.now(), "simulation ticks"); err != nil {
 		return nil, err
 	}
+	run := func(ctx context.Context) (any, error) { return runFarm(ctx, f, in.Name, data, in.Seeds, in.Workers) }
+	if in.Job {
+		return p.startJob(c.sess, agent.MethodSimFarm, run)
+	}
+	return run(ctx)
+}
+
+// runFarm runs a checked sim.farm within ctx: a call's, or a job's.
+func runFarm(ctx context.Context, f *Farm, name string, data []byte, seeds []uint64, workers int) (any, error) {
 	run := ctx
 	if d, ok := ctx.Deadline(); ok {
 		var cancel context.CancelFunc
 		run, cancel = context.WithDeadline(ctx, d.Add(-min(farmMargin, time.Until(d)/10)))
 		defer cancel()
 	}
-	rep, err := f.Run(run, in.Name, data, in.Seeds, in.Workers)
+	rep, err := f.Run(run, name, data, seeds, workers)
 	if err != nil {
 		return nil, scenarioError(ctx, err)
 	}
