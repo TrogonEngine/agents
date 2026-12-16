@@ -6,6 +6,8 @@ Request [scene edits, playtest explanations and test suggestions](proposal) thro
 
 Compare [procedural graph edits](graphedit) across fixed seeds before approving them.
 
+Through the API an agent [selects entities](docs/agent-api.md) by UUID, pixel or rectangle, sees what the human selected, and moves, rotates or scales its selection as one undo step. `Plugin.Presence` tells the host what to highlight and `Plugin.Pause` stops a session.
+
 Use `-tags agentapi` to include the [local API](agentapi) and [MCP bridge](cmd/mcp-bridge) in tests. The [method reference](docs/agent-api.md) is generated.
 
 Find entities by name, component or bounds, read frame statistics and the last hitch, and reload scenes and assets edited on disk. `sim.farm` can run as a job that is polled and cancelled. Unsaved changes are never reloaded over.

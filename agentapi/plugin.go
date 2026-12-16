@@ -158,6 +158,10 @@ type Config struct {
 	// PrefabRoot, if set, returns the root entity of the prefab instance
 	// an entity of w belongs to, for the prefab_root of capture boxes.
 	PrefabRoot func(w *core.World, id uuid.UUID) (uuid.UUID, bool)
+	// HumanSelection, if set, returns what the human has selected in w,
+	// the primary entity first, for selection.get. It is called on the
+	// App goroutine.
+	HumanSelection func(w *core.World) []uuid.UUID
 	// Logger receives the plugin's messages; nil discards them. The
 	// plugin masks its tokens, and token-shaped strings, in every message
 	// before Logger sees it (core.NewRedactHandler).
@@ -274,6 +278,9 @@ type Plugin struct {
 	// failures, unloads): part of the capture cache's key.
 	assetEpoch   atomic.Uint64
 	assetsCancel func()
+	// presenceVersion counts changes to the sessions' presence
+	// (presence.go).
+	presenceVersion atomic.Uint64
 
 	mu         sync.Mutex
 	tokens     []Token
@@ -359,7 +366,10 @@ func (p *Plugin) Build(app *core.App) error {
 	// Destroy takes a fork's simulation copy along with the fork, however
 	// the fork goes: world.destroy, session.close or the idle sweep.
 	return app.AddWorldHooks(core.WorldHooks{Owner: p.ID(), Create: p.attachWorld,
-		Destroy: func(w *core.World) error { return dropForkSim(w) }})
+		Destroy: func(w *core.World) error {
+			p.forgetPresence(w.Name())
+			return dropForkSim(w)
+		}})
 }
 
 // Init loads the tokens, pauses the clock in step-only mode, and starts

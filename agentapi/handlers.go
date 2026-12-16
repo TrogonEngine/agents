@@ -12,7 +12,7 @@ import (
 )
 
 // GuideVersion versions the text of help.guide.
-const GuideVersion = "2026-12-16.1"
+const GuideVersion = "2026-12-16.2"
 
 // guideText is help.guide's text, distilled from docs/guides/conventions.md
 // (the seed the blueprint names) and §10. Keep it short: every byte costs
@@ -45,6 +45,8 @@ HOW TO WORK
    - Objects draw once their mesh assets load: a capture with pending_loads > 0, or settled false, is not the world yet. Send settle: true to wait for it within the call's deadline.
    - gfx.mesh_instance names its mesh and material by asset GUID; gfx.light, gfx.sun and gfx.camera light and frame the scene.
    - A repeated capture of an unchanged world, camera and size answers cached: true without drawing again.
+   - selection.set picks entities by UUID, by a pixel of your viewport (at) or by a rectangle (rect). The human sees a halo with your name around them, so select what you are about to change. selection.get also returns what the human has selected: that is what "this" means when they say it.
+   - selection.transform moves, rotates and scales your selection as one undo step: {"translate": [0, 1, 0]}, {"scale": [2, 2, 2]} for twice as large. Send an idempotency_key.
 7. sim.step runs exact ticks in a workspace and returns the state hash; sim.inject_input queues input for the next tick. The same batches and inputs give the same state hash.
    - sim.run_until runs until a predicate holds, such as {"op": "lt", "entity": <uuid>, "component": "world.transform", "field": "position", "index": 1, "value": 0} (combine with all, any, not); sim.query reads fields and tests a predicate without running.
    - sim.snapshot keeps a checkpoint and returns its ID; sim.restore returns to it, and the same inputs then give the same hashes. sim.reset returns to the state before the world's first tick. Input held down is not part of a checkpoint.

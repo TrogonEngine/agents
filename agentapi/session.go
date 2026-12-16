@@ -53,7 +53,8 @@ type session struct {
 	workspaces []string
 	leases     []string
 	closed     bool
-	ctl        sessionCtl // control.go
+	ctl        sessionCtl                 // control.go
+	presence   map[string]sessionPresence // by world; presence.go
 
 	jobs jobTable // jobs.go; it has its own lock, taken after Plugin.mu
 }
@@ -257,6 +258,7 @@ func (p *Plugin) close(s *session) {
 		return
 	}
 	s.closed = true
+	p.presenceVersion.Add(1)
 	delete(p.sessions, s.id)
 	for _, w := range s.leases {
 		if p.leases[w] == s.id {

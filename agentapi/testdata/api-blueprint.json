@@ -86,6 +86,9 @@
     ]}
   ],
   "outside_table": [
-    {"name": "help.guide", "scope": "open", "why": "the entry point every session starts from (§10, 'Small tool surface'); not a row of the table", "example": {}}
+    {"name": "help.guide", "scope": "open", "why": "the entry point every session starts from (§10, 'Small tool surface'); not a row of the table", "example": {}},
+    {"name": "selection.get", "scope": "read", "why": "shared selection with the human, added after the blueprint", "example": {"world": "edit:room1"}},
+    {"name": "selection.set", "scope": "read", "why": "shared selection with the human, added after the blueprint", "example": {"world": "edit:room1", "at": [160, 90], "width": 320, "height": 180}},
+    {"name": "selection.transform", "scope": "edit:<doc> or sim", "why": "shared selection with the human, added after the blueprint", "example": {"world": "edit:room1", "translate": [0, 1, 0], "scale": [2, 2, 2], "idempotency_key": "k1"}}
   ]
 }

@@ -251,6 +251,7 @@ func (p *Plugin) Pause(session uint32, paused bool) error {
 		return fmt.Errorf("agentapi: no session %d", session)
 	}
 	s.ctl.paused = paused
+	p.presenceVersion.Add(1)
 	return nil
 }
 

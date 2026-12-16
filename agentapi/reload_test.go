@@ -162,9 +162,12 @@ func TestSceneReloadDirty(t *testing.T) {
 			a.ok(agent.MethodCmdBatch, agent.BatchParams{World: "ws:1", Commands: []agent.BatchCommand{setDoor(5)}}, nil)
 			a.ok(agent.MethodWorkspaceMerge, agent.MergeParams{World: "ws:1", IdempotencyKey: "m", Discard: true}, nil)
 		}, false},
-		// A batch straight to the document is not in its history yet.
 		"batch": {func(_ *testing.T, _ *harness, _ *document.Document, a *client) {
 			a.ok(agent.MethodCmdBatch, agent.BatchParams{World: roomDoc, Commands: []agent.BatchCommand{setDoor(5)}}, nil)
+		}, false},
+		// Adding and removing is not in the history of the document yet.
+		"structural batch": {func(_ *testing.T, _ *harness, _ *document.Document, a *client) {
+			a.ok(agent.MethodCmdBatch, agent.BatchParams{World: roomDoc, Commands: []agent.BatchCommand{setDoor(5), {Op: agent.OpSpawn, Entity: uuid.MustParse("0197a000-0000-7000-8000-00000000e001"), Name: "Extra"}}}, nil)
 		}, false},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/trogonengine/core"
 	"github.com/trogonengine/core/contracts/agent"
+	"github.com/trogonengine/editor/document"
 )
 
 // maxNameLen caps entity names in commands.
@@ -97,12 +98,14 @@ func (p *Plugin) cmdBatch(ctx context.Context, c *conn, params json.RawMessage) 
 			return err
 		}
 		res.Revision = ws.rev
+		before := ws.rev
 		if err := p.applyBatch(w, ws, s.author(), &prm, res); err != nil {
 			if ae, ok := err.(*apiError); ok {
 				ae.rev = ws.rev
 			}
 			return err
 		}
+		p.noteEdits(s, w.Name(), ws, before)
 		res.Revision = ws.rev
 		return nil
 	})
@@ -410,7 +413,13 @@ func (p *Plugin) applyBatch(w *core.World, ws *worldState, author core.Author, p
 	ws.author, ws.label = author, prm.Label
 	if len(comp.sets) > 0 {
 		before := ws.rev
-		if _, err := w.Commands().Apply(&core.Batch{Author: author, Label: prm.Label, Commands: comp.sets}); err != nil {
+		d, open := document.Of(w)
+		if open && len(comp.structural) == 0 {
+			if res.Undo, err = p.editDocument(d, author, prm.Label, comp.sets); err != nil {
+				rollback()
+				return err
+			}
+		} else if _, err := w.Commands().Apply(&core.Batch{Author: author, Label: prm.Label, Commands: comp.sets}); err != nil {
 			rollback()
 			return err
 		}
@@ -421,7 +430,9 @@ func (p *Plugin) applyBatch(w *core.World, ws *worldState, author core.Author, p
 		ws.commit(author, prm.Label)
 	}
 	res.Applied, res.Batch = true, ws.rev
-	ws.noteLoose(w) // reload.go
+	if res.Undo == 0 { // it is not in the history of a document
+		ws.noteLoose(w) // reload.go
+	}
 	ws.noteShear(comp.structural, res.Warnings, ws.rev)
 	if w.Mode() == core.WorldPlay {
 		res.Tick = w.Tick() + 1
@@ -429,6 +440,31 @@ func (p *Plugin) applyBatch(w *core.World, ws *worldState, author core.Author, p
 	kind, _, _ := agent.ParseWorld(w.Name())
 	res.Ephemeral = kind == agent.WorldPIE
 	return nil
+}
+
+// editDocument applies field writes to an open document as one step of its
+// history: attributed, journaled, saved with the document and taken back
+// by history.undo, which takes the revision it returns.
+func (p *Plugin) editDocument(d *document.Document, author core.Author, label string, sets []core.Command) (uint64, error) {
+	p.mu.Lock()
+	var agentID string
+	if s := p.sessions[author.ID]; s != nil {
+		agentID = s.agentID
+	}
+	p.mu.Unlock()
+	if agentID == "" {
+		return 0, errorf(core.CodeDenied, "the session is closed")
+	}
+	// cmdBatch keeps the caller's idempotency key itself.
+	r, err := d.ApplyBatch(document.Batch{AgentID: agentID, SessionID: author.ID, Label: label, Commands: sets})
+	if err != nil && r.Revision == 0 {
+		return 0, apiErr(err)
+	}
+	if err != nil {
+		// The step took effect; the journal writes it again later.
+		p.log.Error("agentapi: journaling a batch", "world", d.World().Name(), "err", err)
+	}
+	return r.Revision, nil
 }
 
 // wrapCommand names the failing command in a store error, keeping its
