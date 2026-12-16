@@ -77,6 +77,9 @@ func (c *conn) callRecord(start time.Time, m agent.MethodInfo, params json.RawMe
 		r.World = w.World
 	}
 	if err == nil {
+		if t, ok := result.(*agent.SelectionTransformResult); ok {
+			result = &t.BatchResult
+		}
 		switch res := result.(type) {
 		case *agent.BatchResult:
 			if res.Applied && !res.DryRun && !res.Replayed {

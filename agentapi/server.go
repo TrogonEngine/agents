@@ -112,6 +112,12 @@ func (p *Plugin) handlerFor(name string) handler {
 		return p.historyUndo
 	case agent.MethodHistoryRevertSession:
 		return p.historyRevertSession
+	case agent.MethodSelectionGet:
+		return p.selectionGet // selection.go
+	case agent.MethodSelectionSet:
+		return p.selectionSet
+	case agent.MethodSelectionTransform:
+		return p.selectionTransform
 	case agent.MethodSimFarm:
 		return p.simFarm // farm.go
 	}
@@ -242,6 +248,9 @@ func (c *conn) call(ctx context.Context, m agent.MethodInfo, h handler, params j
 		ctx, cancel := context.WithTimeout(ctx, time.Duration(p.limits.RequestTimeoutMS)*time.Millisecond)
 		defer cancel()
 		res, err := h(ctx, c, params)
+		if kind, _, _ := agent.ParseWorld(w.World); err == nil && (kind == agent.WorldEdit || kind == agent.WorldPIE) { // the human's worlds
+			p.updatePresence(s, w.World, func(v *sessionPresence) { v.active = p.now() })
+		}
 		if err == nil && m.Name == agent.MethodCmdBatch {
 			p.notePingPong(s, params)
 		}

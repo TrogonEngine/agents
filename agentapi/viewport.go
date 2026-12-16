@@ -420,31 +420,11 @@ func (p *Plugin) captureOnce(ctx context.Context, s *session, prm *agent.Viewpor
 			return nil
 		}
 		pix = make([]byte, w*h*4)
-		// A capture builds its own packet: the scene's, the named world's
-		// from the scene extractor, or a shallow copy of the last published
-		// packet (read only; its slices are never appended to), always
-		// with a view of its own.
-		var pk gfx.FramePacket
-		ex, hasEx := p.app.Resource[gfx.SceneExtractor]()
-		if p.cfg.Scene != nil {
-			if err := p.cfg.Scene(wd, ws.ents, &pk); err != nil {
-				return &apiError{code: core.CodeInternal, msg: "building the capture scene failed: " + err.Error()}
-			}
-		} else if hasEx && ex != nil {
-			n, err := ex.ExtractWorld(wd, &pk)
-			if err != nil {
-				return &apiError{code: core.CodeInternal, msg: "extracting the world failed: " + err.Error()}
-			}
-			res.PendingLoads = n
-		} else if packets, ok := p.app.Resource[*gfx.Packets](); ok {
-			if front, ok := packets.Front(); ok {
-				pk = *front
-			}
+		pk, pending, err := p.capturePacket(wd, ws, cam, w, h)
+		if err != nil {
+			return err
 		}
-		view, proj := matrices(cam, w, h)
-		pk.Views = []gfx.View{{Width: uint32(w), Height: uint32(h), Target: gfx.TargetOffscreen,
-			View: view, Proj: proj, Clear: captureClear()}}
-		pk.Tick, pk.Alpha, pk.Revision = wd.Tick(), 1, ws.rev
+		res.PendingLoads = pending
 		settled, err := renderSettled(r, &pk, pix, p.now().Add(captureSettleTime), p.now)
 		if err != nil {
 			return err
@@ -467,6 +447,33 @@ func (p *Plugin) captureOnce(ctx context.Context, s *session, prm *agent.Viewpor
 		return nil
 	})
 	return res, pix, err
+}
+
+// capturePacket builds a capture's own packet: the scene's, the named
+// world's from the scene extractor, or a shallow copy of the last
+// published packet (read only; its slices are never appended to), always
+// with a view of its own. pending counts the objects left out because an
+// asset is still loading.
+func (p *Plugin) capturePacket(wd *core.World, ws *worldState, cam agent.Camera, w, h int) (pk gfx.FramePacket, pending int, err error) {
+	ex, hasEx := p.app.Resource[gfx.SceneExtractor]()
+	if p.cfg.Scene != nil {
+		if err := p.cfg.Scene(wd, ws.ents, &pk); err != nil {
+			return pk, 0, &apiError{code: core.CodeInternal, msg: "building the capture scene failed: " + err.Error()}
+		}
+	} else if hasEx && ex != nil {
+		if pending, err = ex.ExtractWorld(wd, &pk); err != nil {
+			return pk, 0, &apiError{code: core.CodeInternal, msg: "extracting the world failed: " + err.Error()}
+		}
+	} else if packets, ok := p.app.Resource[*gfx.Packets](); ok {
+		if front, ok := packets.Front(); ok {
+			pk = *front
+		}
+	}
+	view, proj := matrices(cam, w, h)
+	pk.Views = []gfx.View{{Width: uint32(w), Height: uint32(h), Target: gfx.TargetOffscreen,
+		View: view, Proj: proj, Clear: captureClear()}}
+	pk.Tick, pk.Alpha, pk.Revision = wd.Tick(), 1, ws.rev
+	return pk, pending, nil
 }
 
 // captureSettleTime bounds how long a capture redraws while the renderer

@@ -203,6 +203,9 @@ func (p *Plugin) workspaceMerge(ctx context.Context, c *conn, params json.RawMes
 		if err != nil {
 			return apiErr(err)
 		}
+		state := ws.Document().World().MustResource[*worldState]()
+		before := state.rev
+		defer func() { p.noteEdits(s, edit, state, before) }()
 		r, err := ws.Document().Merge(ws, document.Batch{AgentID: s.agentID, IdempotencyKey: prm.IdempotencyKey, SessionID: s.id, Label: prm.Label})
 		var mc *document.MergeConflictError
 		if errors.As(err, &mc) {
@@ -280,7 +283,10 @@ func (p *Plugin) historyUndo(ctx context.Context, c *conn, params json.RawMessag
 		if err != nil {
 			return err
 		}
+		state := d.World().MustResource[*worldState]()
+		before := state.rev
 		err = d.UndoBatch(prm.Revision, s.agentID)
+		p.noteEdits(s, prm.World, state, before)
 		n := 0
 		if err == nil {
 			n = 1
@@ -321,6 +327,9 @@ func (p *Plugin) historyRevertSession(ctx context.Context, c *conn, params json.
 		if err != nil {
 			return err
 		}
+		state := d.World().MustResource[*worldState]()
+		before := state.rev
+		defer func() { p.noteEdits(s, prm.World, state, before) }()
 		n, err := d.RevertSession(agentID, session, prm.Since, s.agentID)
 		return historyResult(n, err, res)
 	})

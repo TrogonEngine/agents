@@ -6,6 +6,8 @@ Request [scene edits, playtest explanations and test suggestions](proposal) thro
 
 Compare [procedural graph edits](graphedit) across fixed seeds before approving them.
 
+Through the API an agent [selects entities](docs/agent-api.md) by UUID, pixel or rectangle, sees what the human selected, and moves, rotates or scales its selection as one undo step. `Plugin.Presence` tells the host what to highlight and `Plugin.Pause` stops a session.
+
 Use `-tags agentapi` to include the [local API](agentapi) and [MCP bridge](cmd/mcp-bridge) in tests.
 
 Go 1.27.1 · `GOWORK=off CGO_ENABLED=0 go test -short ./...`

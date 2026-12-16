@@ -152,3 +152,6 @@ API version 0.1.0. Every call is one JSON-RPC 2.0 request line; open a session f
 | Method | Scope | Mutates | Description and example |
 |---|---|---|---|
 | `help.guide` | open |  | Concise, versioned guide: units, axes, naming, error codes, how to test. Read it first.<br>`{}` |
+| `selection.get` | read |  | Your selection in a world, the human's (what "this" means to them) and other agents', with names and world bounds.<br>`{"world":"edit:room1"}` |
+| `selection.set` | read |  | Select entities by UUID, by a pixel (at) or by a rectangle (rect) of your viewport; the editor shows the human a halo around them. Changes no world.<br>`{"world":"edit:room1","at":[160,90],"width":320,"height":180}` |
+| `selection.transform` | edit:<doc> or sim | yes | Move, rotate and scale your selection (or the entities named) in world space as one undo step; send an idempotency_key, since a retry would move it twice.<br>`{"world":"edit:room1","translate":[0,1,0],"scale":[2,2,2],"idempotency_key":"k1"}` |
