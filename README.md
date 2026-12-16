@@ -1,23 +1,54 @@
 # Trogon Agents
 
-Request [scene edits, playtest explanations and test suggestions](proposal) through Codex or Claude Code. Each CLI handles its own credentials.
+Let Codex or Claude Code propose scene edits, explain playtest failures and suggest tests. A person reviews each proposal, and every applied change can be undone.
 
-[Review concurrent proposals](review) against a changing scene. Stale proposals are refused until they are compared again. Proposals can be cancelled, and undo works per author. Every step goes to an audit trail.
+[Guide](https://trogonengine.github.io/guide/#agents) · [All modules](https://trogonengine.github.io/#modules) · [Changelog](CHANGELOG.md)
 
-Compare [procedural graph edits](graphedit) across fixed seeds before approving them.
+## Install
 
-Through the API an agent [selects entities](docs/agent-api.md) by UUID, pixel or rectangle, sees what the human selected, and moves, rotates or scales its selection as one undo step. `Plugin.Presence` tells the host what to highlight and `Plugin.Pause` stops a session.
+```sh
+go get github.com/trogonengine/agents@latest
+```
 
-Use `-tags agentapi` to include the [local API](agentapi) and [MCP bridge](cmd/mcp-bridge) in tests. The [method reference](docs/agent-api.md) is generated.
+Needs Go 1.27 or later.
 
-Find entities by name, component or bounds, read frame statistics and the last hitch, and reload scenes and assets edited on disk. `sim.farm` can run as a job that is polled and cancelled. Unsaved changes are never reloaded over.
+## Packages
 
-Go 1.27.1 · `GOWORK=off CGO_ENABLED=0 go test -short ./...`
+| Package | What it does |
+| --- | --- |
+| [`proposal`](proposal) | Sends a scoped request through the Codex or Claude Code CLI and turns the answer into alternatives to review. Each CLI handles its own credentials. |
+| [`review`](review) | Lets several authors propose edits to one scene. A stale proposal is refused until it is compared again. Undo works per author, and every step goes to an audit trail. |
+| [`graphedit`](graphedit) | Compares an edit to a procedural graph across fixed seeds before you approve it |
+| [`agentapi`](agentapi) | The API that a running engine or editor serves on a local socket. Needs `-tags agentapi`. |
+| [`cmd/mcp-bridge`](cmd/mcp-bridge) | Connects an MCP client to that API |
 
-[Trogon SDK](https://github.com/TrogonEngine/trogon) · No project-wide license selected.
+## Connect an agent
 
-## Releases
+The API is left out of normal builds. Build the host with `-tags agentapi`, then point an MCP client at the bridge:
 
-This module has its own [version](VERSION). A release tag must match that file. The [SDK](https://github.com/TrogonEngine/trogon) tests compatible updates before adopting them.
+```sh
+go run github.com/trogonengine/agents/cmd/mcp-bridge@latest -socket /path/agent.sock -agent builder -token-file /path/builder.token
+```
 
-[Changelog](CHANGELOG.md) · [Release policy](https://github.com/TrogonEngine/trogon/blob/main/docs/versions.md)
+The token stays in its file and never appears on the command line. With the API an agent can:
+
+- find entities by name, component or bounds, and [select them](docs/agent-api.md) by UUID, pixel or rectangle
+- see what the person selected, then move, rotate or scale its own selection as one undo step
+- read frame statistics and the last hitch
+- reload scenes and assets that changed on disk, but never over unsaved changes
+- run `sim.farm` as a job that it polls and cancels
+
+In the host, `Plugin.Presence` says what to highlight and `Plugin.Pause` stops a session. The [method reference](docs/agent-api.md) is generated from the code.
+
+## Test
+
+```sh
+GOWORK=off CGO_ENABLED=0 go test -short ./...
+GOWORK=off CGO_ENABLED=0 go test -tags agentapi -short ./...
+```
+
+## Releases and license
+
+Trogon is before 1.0, so a release can change an API or a file format in place. Each module has its own [version](VERSION) and tag. The [SDK](https://github.com/TrogonEngine/trogon) tests updates before it adopts them. See the [release policy](https://github.com/TrogonEngine/trogon/blob/main/docs/versions.md).
+
+No license has been chosen for this module yet.
