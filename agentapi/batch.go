@@ -12,6 +12,7 @@ import (
 
 	"github.com/trogonengine/core"
 	"github.com/trogonengine/core/contracts/agent"
+	"github.com/trogonengine/core/contracts/world"
 	"github.com/trogonengine/editor/document"
 )
 
@@ -25,7 +26,8 @@ const maxNameLen = 128
 // (set commands, and the values of spawn and add) applies as one command
 // bus batch, in batch order. A set on an entity or component the batch
 // removes therefore fails, and the whole batch with it. If anything fails,
-// the structural changes are undone and the world is as before.
+// the structural changes are undone and the world is as before. On an open
+// document the whole batch is one step of its history.
 func (p *Plugin) cmdBatch(ctx context.Context, c *conn, params json.RawMessage) (any, error) {
 	prm, err := decode[agent.BatchParams](params)
 	if err != nil {
@@ -355,7 +357,12 @@ func (p *Plugin) applyBatch(w *core.World, ws *worldState, author core.Author, p
 		}
 		ws.pending = ws.pending[:0]
 	}
+	_, held := document.Of(w)
+	var despawned []uuid.UUID // what despawns take out of a document
 	for _, op := range comp.structural {
+		if held && op.op == agent.OpDespawn {
+			despawned = append(despawned, ws.subtree(op.entity)...)
+		}
 		if err := ws.applyStructural(op, ws.rev+1, &undo, &comp.sets, &res.Warnings); err != nil {
 			rollback()
 			return wrapCommand(op.index, err)
@@ -411,15 +418,34 @@ func (p *Plugin) applyBatch(w *core.World, ws *worldState, author core.Author, p
 		}
 	}
 	ws.author, ws.label = author, prm.Label
-	if len(comp.sets) > 0 {
-		before := ws.rev
-		d, open := document.Of(w)
-		if open && len(comp.structural) == 0 {
-			if res.Undo, err = p.editDocument(d, author, prm.Label, comp.sets); err != nil {
+	if d, open := document.Of(w); open {
+		step := document.Batch{Label: prm.Label, Commands: comp.sets}
+		if len(comp.structural) > 0 {
+			if step.Put, step.Remove, err = ws.structure(d, comp.structural, despawned); err != nil {
 				rollback()
+				return apiErr(err)
+			}
+			// The document makes the change itself, as a step of its
+			// history: hand it the world as it was.
+			pending := slices.Clone(ws.pending)
+			rollback()
+			ws.pending = pending
+			step.Remove = slices.DeleteFunc(step.Remove, func(id uuid.UUID) bool { return !ws.ents.Has(id) })
+		}
+		before := ws.rev
+		// A batch that only spawned what it despawned again is no step.
+		if len(step.Put)+len(step.Remove)+len(step.Commands) > 0 {
+			if res.Undo, err = p.editDocument(d, author, step); err != nil {
+				ws.pending = ws.pending[:0]
 				return err
 			}
-		} else if _, err := w.Commands().Apply(&core.Batch{Author: author, Label: prm.Label, Commands: comp.sets}); err != nil {
+		}
+		if ws.rev == before { // a pure removal writes no field
+			ws.commit(author, prm.Label)
+		}
+	} else if len(comp.sets) > 0 {
+		before := ws.rev
+		if _, err := w.Commands().Apply(&core.Batch{Author: author, Label: prm.Label, Commands: comp.sets}); err != nil {
 			rollback()
 			return err
 		}
@@ -430,9 +456,6 @@ func (p *Plugin) applyBatch(w *core.World, ws *worldState, author core.Author, p
 		ws.commit(author, prm.Label)
 	}
 	res.Applied, res.Batch = true, ws.rev
-	if res.Undo == 0 { // it is not in the history of a document
-		ws.noteLoose(w) // reload.go
-	}
 	ws.noteShear(comp.structural, res.Warnings, ws.rev)
 	if w.Mode() == core.WorldPlay {
 		res.Tick = w.Tick() + 1
@@ -442,10 +465,31 @@ func (p *Plugin) applyBatch(w *core.World, ws *worldState, author core.Author, p
 	return nil
 }
 
-// editDocument applies field writes to an open document as one step of its
+// structure returns what ops, already applied to d's world, made of the
+// entities they touched: those to put in the document and those to take
+// out.
+func (ws *worldState) structure(d *document.Document, ops []structOp, despawned []uuid.UUID) (put []world.SceneEntity, out []uuid.UUID, err error) {
+	ids := slices.Clone(despawned)
+	for _, op := range ops {
+		ids = append(ids, op.entity)
+	}
+	slices.SortFunc(ids, uuid.UUID.Compare)
+	var kept []uuid.UUID
+	for _, id := range slices.Compact(ids) {
+		if ws.ents.Has(id) {
+			kept = append(kept, id)
+		} else {
+			out = append(out, id)
+		}
+	}
+	put, err = d.Capture(kept)
+	return put, out, err
+}
+
+// editDocument applies step to an open document as one step of its
 // history: attributed, journaled, saved with the document and taken back
 // by history.undo, which takes the revision it returns.
-func (p *Plugin) editDocument(d *document.Document, author core.Author, label string, sets []core.Command) (uint64, error) {
+func (p *Plugin) editDocument(d *document.Document, author core.Author, step document.Batch) (uint64, error) {
 	p.mu.Lock()
 	var agentID string
 	if s := p.sessions[author.ID]; s != nil {
@@ -456,7 +500,8 @@ func (p *Plugin) editDocument(d *document.Document, author core.Author, label st
 		return 0, errorf(core.CodeDenied, "the session is closed")
 	}
 	// cmdBatch keeps the caller's idempotency key itself.
-	r, err := d.ApplyBatch(document.Batch{AgentID: agentID, SessionID: author.ID, Label: label, Commands: sets})
+	step.AgentID, step.SessionID = agentID, author.ID
+	r, err := d.ApplyBatch(step)
 	if err != nil && r.Revision == 0 {
 		return 0, apiErr(err)
 	}

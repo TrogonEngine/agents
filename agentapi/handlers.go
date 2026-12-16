@@ -38,6 +38,8 @@ HOW TO WORK
    - Send an idempotency_key; a retry with the same key returns the first result.
    - dry_run returns the diff without changing anything.
    - Structural commands (spawn, add, remove, reparent, despawn) apply first, then field writes.
+   - On an open document the batch is saved by doc.save and taken back by history.undo with its undo_revision.
+   - In a fork (workspace.fork) all of it lands together with workspace.merge: new, removed and changed entities are one undo step.
 5. world.tree (paginated, field mask) and world.diff(since) to read; prefer the diff to re-reading.
    - entity.find looks entities up by name, components and world-space bounds; entity.get reads one by UUID.
    - world.diagnostics lists what the world kept or repaired instead of failing: orphaned prefab overrides, re-homed children, keep_world shear residuals.
