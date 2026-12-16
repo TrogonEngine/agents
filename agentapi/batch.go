@@ -421,6 +421,7 @@ func (p *Plugin) applyBatch(w *core.World, ws *worldState, author core.Author, p
 		ws.commit(author, prm.Label)
 	}
 	res.Applied, res.Batch = true, ws.rev
+	ws.noteLoose(w) // reload.go
 	ws.noteShear(comp.structural, res.Warnings, ws.rev)
 	if w.Mode() == core.WorldPlay {
 		res.Tick = w.Tick() + 1

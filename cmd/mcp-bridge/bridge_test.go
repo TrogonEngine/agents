@@ -139,7 +139,7 @@ func startEngine(t *testing.T, device core.Plugin) *testEngine {
 		t.Fatal(err)
 	}
 	room := &roomPlugin{}
-	e.api = agentapi.NewPlugin(agentapi.Config{SocketPath: e.socket, TokenFile: e.tokens, StepOnly: true, Scene: room.scene})
+	e.api = agentapi.NewPlugin(agentapi.Config{SocketPath: e.socket, TokenFile: e.tokens, StepOnly: true, Scene: room.scene, Farm: waitFarm()})
 	e.app = core.NewApp(device, render.NewPlugin(render.Config{}), room, e.api)
 	if err := e.app.SetFrameConfig(core.FrameConfig{MaxTicksPerFrame: 100}); err != nil {
 		t.Fatal(err)

@@ -143,6 +143,15 @@ func (p *Plugin) restore(w *core.World, ws *worldState, snap *simSnapshot) error
 	} else {
 		p.app.Clock().Restore(snap.tick)
 	}
+	ws.resync()
+	return nil
+}
+
+// resync records that the whole state was replaced: the revision advances,
+// every entity is stamped with it, so preconditions from before it fail
+// with conflict, and the change log is dropped, so a world.diff from before
+// it gets resync_required.
+func (ws *worldState) resync() {
 	ws.rev++
 	ws.ents.Each(func(id uuid.UUID) bool {
 		_ = ws.ents.SetEntityRevision(id, ws.rev)
@@ -150,7 +159,6 @@ func (p *Plugin) restore(w *core.World, ws *worldState, snap *simSnapshot) error
 	})
 	ws.log, ws.pending = ws.log[:0], ws.pending[:0]
 	ws.floor = ws.rev
-	return nil
 }
 
 // simResult fills the fields every sim.* result has.
@@ -345,7 +353,9 @@ func (ws *worldState) mask(names []string) ([]*core.ComponentSchema, error) {
 		if !ok {
 			return nil, errorf(core.CodeInvalid, "unknown component %q; see schema.components", name)
 		}
-		mask = append(mask, s)
+		if !slices.Contains(mask, s) { // a repeat would only encode it again
+			mask = append(mask, s)
+		}
 	}
 	return mask, nil
 }

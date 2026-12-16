@@ -50,6 +50,8 @@ type worldState struct {
 	// each entity that had one, for world.diagnostics
 	// (diagnostics.go).
 	shear map[uuid.UUID]agent.Diagnostic
+
+	loose looseEdits // reload.go
 }
 
 // maxLog bounds the change log behind world.diff; older revisions are
@@ -92,6 +94,10 @@ func (p *Plugin) attachWorld(w *core.World) error {
 // revision, stamps the written entities with it, and logs the changes.
 func (ws *worldState) onResult(r *core.BatchResult) {
 	if r.Err != nil {
+		return
+	}
+	if r.Author.Kind == core.AuthorExternal {
+		ws.replaced() // reload.go
 		return
 	}
 	author, label := r.Author, r.Label
