@@ -44,6 +44,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
 	"io"
 	"log/slog"
 	"net"
@@ -162,6 +163,12 @@ type Config struct {
 	// the primary entity first, for selection.get. It is called on the
 	// App goroutine.
 	HumanSelection func(w *core.World) []uuid.UUID
+	// Screen, if set, draws UI screen files over captures: the file at path
+	// (slash-separated, inside the project, ending in .screen) in a picture
+	// of width by height pixels, transparent where the world shows. A
+	// mistake in the file is an error, which the agent reads. It runs on the
+	// calling connection's goroutine, so it must be safe beside the App's.
+	Screen func(ctx context.Context, path string, width, height int) (*image.RGBA, error)
 	// Logger receives the plugin's messages; nil discards them. The
 	// plugin masks its tokens, and token-shaped strings, in every message
 	// before Logger sees it (core.NewRedactHandler).

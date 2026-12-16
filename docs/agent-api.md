@@ -68,7 +68,7 @@ API version 0.1.0. Every call is one JSON-RPC 2.0 request line; open a session f
 
 | Method | Scope | Mutates | Description and example |
 |---|---|---|---|
-| `viewport.capture` | capture |  | PNG of the world from the session's camera; low resolution by default, crop supported.<br>`{"world":"edit:room1","width":32,"height":18,"with_ids":true}` |
+| `viewport.capture` | capture |  | PNG of the world from the session's camera; low resolution by default, crop supported; screen draws a .screen file of the project over it.<br>`{"world":"edit:room1","width":32,"height":18,"with_ids":true}` |
 | `viewport.describe` | read |  | Visible entities with screen boxes, depth and occlusion, as JSON. Prefer it to a capture.<br>`{"world":"edit:room1"}` |
 
 ## Simulation (M2)

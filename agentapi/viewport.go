@@ -6,10 +6,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"image"
+	"image/draw"
 	"image/png"
+	"io/fs"
 	"math"
+	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 	"uuid"
 
@@ -359,6 +364,12 @@ func (p *Plugin) viewportCapture(ctx context.Context, c *conn, params json.RawMe
 	if err := c.sess.pixels.take(int64(w*h), p.now(), "capture pixels"); err != nil {
 		return nil, err
 	}
+	var overlay *image.RGBA
+	if prm.Screen != "" {
+		if overlay, err = p.drawScreen(ctx, prm.Screen, w, h); err != nil {
+			return nil, err
+		}
+	}
 	var res *agent.CaptureResult
 	var pix []byte
 	for {
@@ -379,6 +390,10 @@ func (p *Plugin) viewportCapture(ctx context.Context, c *conn, params json.RawMe
 	}
 	// Encode off the App goroutine.
 	img := &image.NRGBA{Pix: pix, Stride: 4 * w, Rect: image.Rect(0, 0, w, h)}
+	if overlay != nil {
+		img.Pix = slices.Clone(pix) // the capture cache keeps pix
+		draw.Draw(img, img.Rect, overlay, image.Point{}, draw.Over)
+	}
 	var sub image.Image = img
 	if r := prm.Crop; r != nil {
 		sub = img.SubImage(image.Rect(r.X, r.Y, r.X+r.W, r.Y+r.H))
@@ -390,6 +405,26 @@ func (p *Plugin) viewportCapture(ctx context.Context, c *conn, params json.RawMe
 	}
 	res.PNG = buf.Bytes()
 	return res, nil
+}
+
+// drawScreen draws a UI screen file for a capture of w by h pixels.
+func (p *Plugin) drawScreen(ctx context.Context, path string, w, h int) (*image.RGBA, error) {
+	if p.cfg.Screen == nil {
+		return nil, errorf(core.CodeInvalid, "this host draws no UI screens; capture without screen")
+	}
+	if !filepath.IsLocal(filepath.FromSlash(path)) || strings.Contains(path, `\`) || !strings.HasSuffix(path, ".screen") {
+		return nil, errorf(core.CodeInvalid, "screen %q is not the path of a .screen file inside the project", path)
+	}
+	img, err := p.cfg.Screen(ctx, path, w, h)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, errorf(core.CodeNotFound, "the project has no screen %q", path)
+	case err != nil:
+		return nil, errorf(core.CodeInvalid, "screen %s: %v", path, err)
+	case img == nil || img.Rect != image.Rect(0, 0, w, h):
+		return nil, errorf(core.CodeInternal, "the host drew screen %s at another size than %dx%d", path, w, h)
+	}
+	return img, nil
 }
 
 // captureOnce draws one capture on the App goroutine, or serves the
