@@ -7,7 +7,7 @@ toolchain go1.27.1
 require (
 	github.com/go-gl/mathgl v1.2.0
 	github.com/trogonengine/core v0.1.0-alpha.4.0.20261216063741-256c55f6adcd
-	github.com/trogonengine/editor v0.1.0-alpha.5.0.20261216012208-00d57cf359d4
+	github.com/trogonengine/editor v0.1.0-alpha.5.0.20261216080540-8a7ef1472967
 	github.com/trogonengine/playtest v0.1.0-alpha.2
 	github.com/trogonengine/procedural v0.1.0-alpha.2
 	github.com/trogonengine/render v0.1.0-alpha.5.0.20261215163741-0061457d5736
