@@ -40,32 +40,6 @@ func (ws *worldState) replaced() {
 	clear(ws.shear)
 }
 
-// looseEdits remembers that a batch changed an open document outside its
-// history, which [document.Document.Dirty] does not see. The note holds
-// until the document's file is written or read again, which changes its
-// base.
-type looseEdits struct {
-	noted bool
-	base  [32]byte
-}
-
-// noteLoose is called for every batch applied to w straight through the
-// world instead of its document.
-func (ws *worldState) noteLoose(w *core.World) {
-	if d, ok := document.Of(w); ok {
-		ws.loose = looseEdits{noted: true, base: d.Source().Base}
-	}
-}
-
-// unsaved reports whether d holds changes its file does not.
-func unsaved(d *document.Document) bool {
-	if d.Dirty() {
-		return true
-	}
-	ws, ok := d.World().Resource[*worldState]()
-	return ok && ws.loose.noted && ws.loose.base == d.Source().Base
-}
-
 // unsavedError refuses to reload over d's unsaved changes.
 func unsavedError(d *document.Document) error {
 	why := []string{"dirty"}
@@ -100,7 +74,7 @@ func (p *Plugin) sceneReload(ctx context.Context, c *conn, params json.RawMessag
 		if err := p.lease(c.sess, prm.World); err != nil {
 			return err
 		}
-		if unsaved(d) {
+		if d.Dirty() {
 			return unsavedError(d)
 		}
 		hash, b, err := fileHash(d.Source().Path)
@@ -237,7 +211,7 @@ func (p *Plugin) leaveUnsaved(ctx context.Context, paths []string, named bool, r
 	err := p.do(ctx, func() error {
 		for _, w := range p.app.Worlds() {
 			d, ok := document.Of(w)
-			if !ok || !unsaved(d) {
+			if !ok || !d.Dirty() {
 				continue
 			}
 			i := slices.IndexFunc(paths, func(rel string) bool {

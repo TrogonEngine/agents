@@ -3,6 +3,7 @@
 package agentapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -50,8 +51,6 @@ type worldState struct {
 	// each entity that had one, for world.diagnostics
 	// (diagnostics.go).
 	shear map[uuid.UUID]agent.Diagnostic
-
-	loose looseEdits // reload.go
 }
 
 // maxLog bounds the change log behind world.diff; older revisions are
@@ -101,7 +100,8 @@ func (ws *worldState) onResult(r *core.BatchResult) {
 		return
 	}
 	author, label := r.Author, r.Label
-	if len(ws.pending) > 0 {
+	structural := len(ws.pending) > 0
+	if structural {
 		author, label = ws.author, ws.label
 	}
 	ws.commit(author, label)
@@ -112,6 +112,9 @@ func (ws *worldState) onResult(r *core.BatchResult) {
 		}
 		ch := agent.Change{Revision: ws.rev, Batch: ws.rev, Author: r.Author.String(), Op: agent.OpSet,
 			Entity: fc.Field.Entity, Before: encodeValue(fc.Before), After: encodeValue(fc.After)}
+		if structural && bytes.Equal(ch.Before, ch.After) {
+			continue // a document marking the entities it rebuilt
+		}
 		if label != "" {
 			ch.Label = untrusted(label, "batch.label")
 		}
