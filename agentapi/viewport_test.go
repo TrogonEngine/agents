@@ -5,8 +5,14 @@ package agentapi_test
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"image"
+	"image/color"
 	"image/png"
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -126,6 +132,80 @@ func TestViewportCapture(t *testing.T) {
 	}
 	c.fail(agent.MethodViewportCapture, agent.ViewportParams{World: "edit:room1", Width: 64, Height: 64, Crop: &agent.Rect{X: 60, Y: 0, W: 16, H: 8}}, core.CodeInvalid)
 	c.fail(agent.MethodViewportCapture, agent.ViewportParams{World: "edit:room1", Width: 4096}, core.CodeQuota)
+}
+
+func TestCaptureScreen(t *testing.T) {
+	fr := &fakeRenderer{}
+	var asked []string
+	broken := errors.New("hud.screen:3: no widget Tetx")
+	h := newHarness(t, agentapi.Config{Screen: func(_ context.Context, path string, w, h int) (*image.RGBA, error) {
+		asked = append(asked, path)
+		switch path {
+		case "gone.screen":
+			return nil, fmt.Errorf("open: %w", fs.ErrNotExist)
+		case "broken.screen":
+			return nil, broken
+		case "small.screen":
+			return image.NewRGBA(image.Rect(0, 0, 1, 1)), nil
+		}
+		// Half of white over the left pixels.
+		img := image.NewRGBA(image.Rect(0, 0, w, h))
+		for y := range h {
+			img.SetRGBA(0, y, color.RGBA{128, 128, 128, 128})
+			img.SetRGBA(1, y, color.RGBA{255, 0, 0, 255})
+		}
+		return img, nil
+	}}, rendererPlugin{r: fr})
+	c := h.session("a", tokenA)
+	c.ok(agent.MethodWorldCreate, agent.CreateWorldParams{World: "edit:room1"}, nil)
+	shot := func(screen string, cached bool) image.Image {
+		t.Helper()
+		var res agent.CaptureResult
+		c.ok(agent.MethodViewportCapture, agent.ViewportParams{World: "edit:room1", Width: 8, Height: 4, Screen: screen}, &res)
+		if res.Cached != cached {
+			t.Errorf("screen %q: cached = %v, want %v", screen, res.Cached, cached)
+		}
+		img, err := png.Decode(bytes.NewReader(res.PNG))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return img
+	}
+	at := func(img image.Image, x int) color.NRGBA {
+		return color.NRGBAModel.Convert(img.At(x, 2)).(color.NRGBA)
+	}
+	plain := shot("", false)
+	with := shot("screens/hud.screen", true)
+	if got := at(with, 1); got != (color.NRGBA{255, 0, 0, 255}) {
+		t.Errorf("an opaque pixel of the screen is %v", got)
+	}
+	if got, world := at(with, 0), at(plain, 0); got.R <= world.R || got.R >= 255 || got.A != 255 {
+		t.Errorf("half of white over %v is %v", world, got)
+	}
+	if at(with, 5) != at(plain, 5) {
+		t.Errorf("a clear pixel of the screen changed the world from %v to %v", at(plain, 5), at(with, 5))
+	}
+	if again := shot("", true); at(again, 1) != at(plain, 1) {
+		t.Error("the screen was drawn into the cached capture")
+	}
+	for screen, code := range map[string]core.ErrorCode{
+		"gone.screen": core.CodeNotFound, "broken.screen": core.CodeInvalid, "small.screen": core.CodeInternal,
+	} {
+		e := c.fail(agent.MethodViewportCapture, agent.ViewportParams{World: "edit:room1", Screen: screen}, code)
+		if screen == "broken.screen" && !strings.Contains(e.Error(), broken.Error()) {
+			t.Errorf("the agent cannot read what is wrong: %v", e)
+		}
+	}
+	before := len(asked)
+	for _, screen := range []string{"../hud.screen", "/hud.screen", `a\hud.screen`, "hud.png", "a/../../hud.screen"} {
+		c.fail(agent.MethodViewportCapture, agent.ViewportParams{World: "edit:room1", Screen: screen}, core.CodeInvalid)
+	}
+	if len(asked) != before {
+		t.Errorf("the host was asked for %v", asked[before:])
+	}
+	plainHost := newHarness(t, agentapi.Config{}, rendererPlugin{r: &fakeRenderer{}}).session("a", tokenA)
+	plainHost.ok(agent.MethodWorldCreate, agent.CreateWorldParams{World: "edit:room1"}, nil)
+	plainHost.fail(agent.MethodViewportCapture, agent.ViewportParams{World: "edit:room1", Screen: "hud.screen"}, core.CodeInvalid)
 }
 
 func TestCaptureWithoutRenderer(t *testing.T) {
