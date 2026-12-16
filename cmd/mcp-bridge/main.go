@@ -15,10 +15,10 @@
 // GOD3_AGENT_TOKEN_FILE.
 //
 // The tools are the API's method groups (help, session, schema, world,
-// cmd, viewport, sim, assets, logs); each takes "op" (the method within
-// the group) and the method's parameters. A capture comes back as an MCP
-// image. Errors come back as tool errors whose text is JSON with the
-// stable code.
+// cmd, viewport, sim, assets, logs, entity, perf, job, scene and the
+// rest); each takes "op" (the method within the group) and the method's
+// parameters. A capture comes back as an MCP image. Errors come back as
+// tool errors whose text is JSON with the stable code.
 package main
 
 import (

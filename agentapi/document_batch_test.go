@@ -58,3 +58,33 @@ func TestBatchOnOpenDocument(t *testing.T) {
 		t.Fatalf("history.undo: %+v, door at %v", hist, doorX(t, h, d))
 	}
 }
+
+// Once a batch is taken back and the document saved, the file has the bytes
+// it had, and a reload has nothing to lose.
+func TestReloadAfterUndo(t *testing.T) {
+	h := newHarness(t, agentapi.Config{Tokens: reloadTokens()}, store.New())
+	d := openDoc(t, h)
+	path := ""
+	onApp(t, h, func() { path = d.Source().Path })
+	c := h.session("a", tokenA)
+	move := func(x float32) (set agent.BatchResult) {
+		c.ok(agent.MethodCmdBatch, agent.BatchParams{World: roomDoc, Commands: []agent.BatchCommand{setDoor(x)}}, &set)
+		return set
+	}
+	save := func() {
+		onApp(t, h, func() {
+			if err := d.Save(); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	move(1.25)
+	save()
+	c.ok(agent.MethodHistoryUndo, agent.HistoryUndoParams{World: roomDoc, Revision: move(5).Undo}, nil)
+	save()
+	moveDoorOnDisk(t, path, "1.25", "7")
+	c.ok(agent.MethodSceneReload, agent.SceneReloadParams{World: roomDoc}, nil)
+	if x := doorX(t, h, d); x != 7 {
+		t.Errorf("the door is at %v, want where the file has it", x)
+	}
+}

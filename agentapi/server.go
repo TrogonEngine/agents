@@ -120,6 +120,22 @@ func (p *Plugin) handlerFor(name string) handler {
 		return p.selectionTransform
 	case agent.MethodSimFarm:
 		return p.simFarm // farm.go
+	case agent.MethodEntityGet:
+		return p.entityGet // query.go
+	case agent.MethodEntityFind:
+		return p.entityFind
+	case agent.MethodPerfStats:
+		return p.perfStats // perfstats.go
+	case agent.MethodPerfHitch:
+		return p.perfHitch
+	case agent.MethodJobStatus:
+		return p.jobStatus // jobs.go
+	case agent.MethodJobCancel:
+		return p.jobCancel
+	case agent.MethodSceneReload:
+		return p.sceneReload // reload.go
+	case agent.MethodAssetsReload:
+		return p.assetsReload
 	}
 	return nil
 }

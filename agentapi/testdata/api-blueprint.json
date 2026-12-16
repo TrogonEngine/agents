@@ -12,9 +12,9 @@
       {"name": "logs.tail", "scope": "read", "example": {"level": "warn"}}
     ]},
     {"category": "Query", "built_in": "M5.1", "methods": [
-      {"name": "entity.get", "unbuilt": "agents/agentapi"},
-      {"name": "entity.find", "unbuilt": "agents/agentapi"},
-      {"name": "perf.stats", "unbuilt": "agents/agentapi"}
+      {"name": "entity.get", "scope": "read", "example": {"world": "edit:room1", "entity": "00000000-0000-7000-8000-0000000000a1", "components": ["world.transform"]}},
+      {"name": "entity.find", "scope": "read", "example": {"world": "edit:room1", "name": "lamp", "with": ["gfx.light"], "bounds": {"min": [-4, 0, -3], "max": [4, 3, 3]}, "components": ["world.transform"], "limit": 20}},
+      {"name": "perf.stats", "scope": "read", "example": {"frames": 60}}
     ]},
     {"category": "Change tracking", "built_in": "M2", "methods": [
       {"name": "world.revision", "scope": "read", "example": {"world": "edit:room1"}},
@@ -25,8 +25,8 @@
     ]},
     {"category": "Documents", "built_in": "M5.1", "methods": [
       {"name": "doc.save", "scope": "edit:<doc> or sim", "example": {"world": "edit:room1", "hash": "0000000000000000000000000000000000000000000000000000000000000000"}},
-      {"name": "scene.reload", "unbuilt": "agents/agentapi"},
-      {"name": "assets.reload", "unbuilt": "agents/agentapi"}
+      {"name": "scene.reload", "scope": "edit:<doc> or sim", "example": {"world": "edit:room1", "hash": "0000000000000000000000000000000000000000000000000000000000000000"}},
+      {"name": "assets.reload", "scope": "files", "example": {"assets": ["00000000-0000-7000-8000-0000000000a1"]}}
     ]},
     {"category": "Assets", "built_in": "M4b.10", "methods": [
       {"name": "assets.list", "scope": "files", "example": {"prefix": "meshes/", "limit": 20}},
@@ -63,8 +63,8 @@
       {"name": "workspace.discard", "scope": "edit:<doc> or sim", "example": {"world": "ws:fork"}}
     ]},
     {"category": "Jobs", "built_in": "M5.1", "methods": [
-      {"name": "job.status", "unbuilt": "agents/agentapi"},
-      {"name": "job.cancel", "unbuilt": "agents/agentapi"}
+      {"name": "job.status", "scope": "read", "example": {"job": "job-1"}},
+      {"name": "job.cancel", "scope": "read", "example": {"job": "job-1"}}
     ]},
     {"category": "Sessions", "built_in": "M2", "methods": [
       {"name": "session.open", "scope": "open", "example": {"agent_id": "a", "token": "<token>", "api_version": "<version>"}},
@@ -82,7 +82,7 @@
       {"name": "sim.farm", "scope": "read", "example": {"name": "slice", "seeds": [1, 2, 3, 4], "workers": 2}}
     ]},
     {"category": "Farm and diagnostics", "built_in": "M5.1", "methods": [
-      {"name": "perf.hitch", "unbuilt": "agents/agentapi"}
+      {"name": "perf.hitch", "scope": "read", "example": {"trace": true, "offset": 0}}
     ]}
   ],
   "outside_table": [

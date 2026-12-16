@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.1.0-alpha.6 - 2026-12-16
+
+### Breaking changes
+
+- refactor!: use the trogonengine module paths instead of replace ([#15](https://github.com/TrogonEngine/agents/pull/15))
+
+[Full comparison](https://github.com/TrogonEngine/agents/compare/v0.1.0-alpha.5...v0.1.0-alpha.6)
+
 ## v0.1.0-alpha.5 - 2026-12-14
 
 ### Added

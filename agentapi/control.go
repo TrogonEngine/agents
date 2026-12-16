@@ -151,6 +151,9 @@ func lostList(s *session) []string {
 	for _, w := range s.workspaces {
 		out = append(out, "workspace "+w)
 	}
+	for _, j := range s.jobs.names() {
+		out = append(out, "job "+j)
+	}
 	return out
 }
 

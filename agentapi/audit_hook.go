@@ -90,6 +90,10 @@ func (c *conn) callRecord(start time.Time, m agent.MethodInfo, params json.RawMe
 			if res.Applied && !res.Replayed {
 				r.RevAfter, r.RevBefore, r.Changed = res.Revision, res.Revision-min(res.Revision, 1), res.Fields
 			}
+		case *agent.SceneReloadResult:
+			if res.Reloaded {
+				r.RevAfter, r.RevBefore = res.Revision, res.Revision-min(res.Revision, 1)
+			}
 		}
 	}
 	return r

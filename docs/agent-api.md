@@ -30,9 +30,9 @@ API version 0.1.0. Every call is one JSON-RPC 2.0 request line; open a session f
 
 | Method | Scope | Mutates | Description and example |
 |---|---|---|---|
-| `entity.get` | not built yet: agents/agentapi | | |
-| `entity.find` | not built yet: agents/agentapi | | |
-| `perf.stats` | not built yet: agents/agentapi | | |
+| `entity.get` | read |  | One entity's fields, by UUID: every component's, or those of a component mask.<br>`{"world":"edit:room1","entity":"00000000-0000-7000-8000-0000000000a1","components":["world.transform"]}` |
+| `entity.find` | read |  | Find entities by name (part of it, any case), components (with) and world-space bounds, combined; UUID order, paginated.<br>`{"world":"edit:room1","name":"lamp","with":["gfx.light"],"bounds":{"min":[-4,0,-3],"max":[4,3,3]},"components":["world.transform"],"limit":20}` |
+| `perf.stats` | read |  | Frame times, ticks, allocations, GC, draw and memory counters of the running engine; frames: n adds the newest n frames.<br>`{"frames":60}` |
 
 ## Change tracking (M2)
 
@@ -52,8 +52,8 @@ API version 0.1.0. Every call is one JSON-RPC 2.0 request line; open a session f
 | Method | Scope | Mutates | Description and example |
 |---|---|---|---|
 | `doc.save` | edit:<doc> or sim | yes | Save an open edit document to its file (needs edit:<doc> and files), if its content hash still matches and the human has no unsaved edits.<br>`{"world":"edit:room1","hash":"0000000000000000000000000000000000000000000000000000000000000000"}` |
-| `scene.reload` | not built yet: agents/agentapi | | |
-| `assets.reload` | not built yet: agents/agentapi | | |
+| `scene.reload` | edit:<doc> or sim | yes | Read an open edit document's file again after it changed on disk (needs edit:<doc> and files); conflict if it has unsaved changes.<br>`{"world":"edit:room1","hash":"0000000000000000000000000000000000000000000000000000000000000000"}` |
+| `assets.reload` | files | yes | Import changed asset sources again and swap them into the running engine: the named ones, or all.<br>`{"assets":["00000000-0000-7000-8000-0000000000a1"]}` |
 
 ## Assets (M4b.10)
 
@@ -111,8 +111,8 @@ API version 0.1.0. Every call is one JSON-RPC 2.0 request line; open a session f
 
 | Method | Scope | Mutates | Description and example |
 |---|---|---|---|
-| `job.status` | not built yet: agents/agentapi | | |
-| `job.cancel` | not built yet: agents/agentapi | | |
+| `job.status` | read |  | Poll a job of your session by its ID; its result, or its error, is there for 10 minutes after it ends.<br>`{"job":"job-1"}` |
+| `job.cancel` | read |  | Stop a job of your session and its workers; a job that has ended is left as it is.<br>`{"job":"job-1"}` |
 
 ## Sessions (M2)
 
@@ -139,13 +139,13 @@ API version 0.1.0. Every call is one JSON-RPC 2.0 request line; open a session f
 
 | Method | Scope | Mutates | Description and example |
 |---|---|---|---|
-| `sim.farm` | read |  | Run one scenario (saved name or inline) over many seeds in parallel worker processes; per-seed cases in seed order. At most max_farm_seeds; each seed is charged its ticks.<br>`{"name":"slice","seeds":[1,2,3,4],"workers":2}` |
+| `sim.farm` | read |  | Run one scenario (saved name or inline) over many seeds in parallel worker processes; per-seed cases in seed order. At most max_farm_seeds; each seed is charged its ticks. With job: true it answers at once with a job to poll (job.status).<br>`{"name":"slice","seeds":[1,2,3,4],"workers":2}` |
 
 ## Farm and diagnostics (M5.1)
 
 | Method | Scope | Mutates | Description and example |
 |---|---|---|---|
-| `perf.hitch` | not built yet: agents/agentapi | | |
+| `perf.hitch` | read |  | The report saved around the last frame hitch; with trace: true its execution trace (go tool trace), in chunks.<br>`{"trace":true,"offset":0}` |
 
 ## Outside the table
 
