@@ -32,7 +32,9 @@ go run github.com/trogonengine/agents/cmd/mcp-bridge@latest -socket /path/agent.
 
 When working from a checkout, run `go run ./cmd/mcp-bridge` from the agents module with the same flags. The `@latest` command uses a published module and skips local changes.
 
-The bridge reads the engine’s `help.guide` on each `tools/list`. The host filters operations by session scope and read-only mode. It checks the actual target on every call. An offline engine gets a provisional list from the bridge. A rejected token gets no tools. Refresh after starting or updating the engine or changing permissions. Restart the MCP connection if your client caches tools.
+The bridge reads the engine’s `help.guide` on each `tools/list`. The host filters operations by session scope and read-only mode. It checks the actual target on every call. When the engine is offline the bridge offers a provisional list. A rejected token gets no tools.
+
+The bridge rechecks unfamiliar operations before rejecting them. When a tool call reveals a catalog change, the bridge sends `notifications/tools/list_changed` so the client can request a fresh list. It does no background polling. After an engine or permission change, call `help` with `{"op":"guide"}` to check immediately. Refresh the tool list manually if the client ignores notifications.
 
 Start with the `help` tool and `{"op":"guide"}` to see your scopes and limits. If you have read access, call `world` with `{"op":"list"}` to find targets. Each operation lists its arguments in parentheses. A `?` marks optional fields. The bridge forwards new operations advertised by the engine even before a bridge build includes their typed argument hints.
 

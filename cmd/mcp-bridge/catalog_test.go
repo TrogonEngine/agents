@@ -26,6 +26,9 @@ func TestLiveCatalog(t *testing.T) {
 			{"help.guide", `{"methods":[{"name":"session.open"},{"name":"session.close"},{"name":"probe.inspect","doc":"Live documentation"}]}`},
 			{"probe.inspect", `{"answer":42}`},
 			{"help.guide", `{"methods":[{"name":"probe.measure"}]}`},
+			{"probe.measure", `{"length":12}`},
+			{"help.guide", `{"methods":[{"name":"probe.measure"}]}`},
+			{"help.guide", `{"methods":[{"name":"probe.measure"}]}`},
 		} {
 			var req agent.Request
 			if err := in.Decode(&req); err != nil || req.Method != step.method {
@@ -51,6 +54,12 @@ func TestLiveCatalog(t *testing.T) {
 			t.Fatalf("unexpected catalog: %s", out.String())
 		}
 	}
+	if err := b.handle([]byte(`{"id":0,"method":"initialize"}`)); err != nil || !strings.Contains(out.String(), `"listChanged":true`) {
+		t.Fatalf("notification capability: %s (%v)", out.String(), err)
+	}
+	if err := b.handle([]byte(`{"method":"notifications/initialized"}`)); err != nil {
+		t.Fatal(err)
+	}
 	list("inspect")
 	if !strings.Contains(out.String(), "Live documentation") {
 		t.Fatal(out.String())
@@ -60,9 +69,19 @@ func TestLiveCatalog(t *testing.T) {
 	if rpcErr != nil || res.IsError || res.Content[0].Text != `{"answer":42}` {
 		t.Fatalf("live call: %+v, %+v", res, rpcErr)
 	}
+	// A client with a cached catalog can use a new op before relisting.
+	out.Reset()
+	if err := b.handle([]byte(`{"id":2,"method":"tools/call","params":{"name":"probe","arguments":{"op":"measure"}}}`)); err != nil {
+		t.Fatal(err)
+	}
+	messages := bytes.Split(bytes.TrimSpace(out.Bytes()), []byte{'\n'})
+	if len(messages) != 2 || !bytes.Contains(messages[0], []byte("length")) ||
+		string(messages[1]) != `{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}` {
+		t.Fatalf("expected a reply and one notification: %s", out.String())
+	}
 	list("measure")
-	if _, rpcErr := b.callTool(call); rpcErr == nil {
-		t.Fatal("accepted a removed operation")
+	if _, rpcErr := b.callTool(call); rpcErr == nil || e.methods == nil {
+		t.Fatal("expected a live rejection of the removed operation")
 	}
 	e.close()
 	if e.methods != nil {
