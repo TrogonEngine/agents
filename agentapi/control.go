@@ -223,7 +223,7 @@ func (p *Plugin) sessionResume(_ context.Context, c *conn, params json.RawMessag
 		Limits: p.limits, ReadOnly: p.readOnly.Load(), Resume: s.ctl.resume}
 	p.mu.Unlock()
 	c.sess = s
-	res.Methods = p.allowedMethods(s)
+	res.Methods = methodLines(s, res.ReadOnly)
 	return res, nil
 }
 
