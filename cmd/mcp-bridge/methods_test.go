@@ -37,7 +37,8 @@ func TestBridgeQueriesJobsReloads(t *testing.T) {
 	if runtime.GOOS == "js" || runtime.GOOS == "wasip1" {
 		t.Skip("no processes or sockets")
 	}
-	c := startBridge(t, startEngine(t, null.NewPlugin(null.Config{})))
+	e := startEngine(t, null.NewPlugin(null.Config{}))
+	c := startBridge(t, e)
 	c.send("initialize", map[string]any{"protocolVersion": "2024-11-05"}, false)
 	var list struct {
 		Tools []struct {
@@ -99,9 +100,46 @@ func TestBridgeQueriesJobsReloads(t *testing.T) {
 	}
 	c.fail("job", "status", map[string]any{"job": "job-99"}, core.CodeNotFound)
 
-	// The engine has no diagnostics plugin, and the token no files scope.
+	// The engine has no diagnostics plugin.
 	c.fail("perf", "stats", nil, core.CodeNotFound)
 	c.fail("perf", "hitch", nil, core.CodeNotFound)
+	// Even with a cached write tool, a read-only switch takes effect immediately.
+	e.api.SetReadOnly(true)
 	c.fail("scene", "reload", map[string]any{"world": "edit:room1"}, core.CodeDenied)
 	c.fail("assets", "reload", nil, core.CodeDenied)
+}
+
+func TestBridgeReadOnlyRefreshAndShutdown(t *testing.T) {
+	if runtime.GOOS == "js" || runtime.GOOS == "wasip1" {
+		t.Skip("no processes or sockets")
+	}
+	e := startEngine(t, null.NewPlugin(null.Config{}))
+	t.Run("session", func(t *testing.T) {
+		c := startBridge(t, e)
+		c.send("initialize", map[string]any{"protocolVersion": "2025-06-18"}, false)
+		for _, readOnly := range []bool{false, true, false} {
+			e.api.SetReadOnly(readOnly)
+			var list struct{ Tools []tool }
+			if err := json.Unmarshal(c.send("tools/list", nil, false), &list); err != nil {
+				t.Fatal(err)
+			}
+			has := func(name string) bool {
+				return slices.ContainsFunc(list.Tools, func(tl tool) bool { return tl.Name == name })
+			}
+			if !has("entity") || has("cmd") == readOnly || has("scene") == readOnly {
+				t.Fatalf("incorrect catalog for read_only=%v", readOnly)
+			}
+			var guide agent.GuideResult
+			c.ok("help", "guide", nil, &guide)
+			for _, m := range guide.Methods {
+				if !bridged(m.Name) {
+					t.Errorf("session control %s exposed by the MCP guide", m.Name)
+				}
+			}
+		}
+		c.ok("world", "create", map[string]any{"world": "ws:scratch"}, nil)
+	})
+	if got := e.api.Sessions(); len(got) != 0 {
+		t.Fatalf("MCP shutdown left sessions: %v", got)
+	}
 }

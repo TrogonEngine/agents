@@ -134,7 +134,7 @@ func startEngine(t *testing.T, device core.Plugin) *testEngine {
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	e := &testEngine{socket: filepath.Join(dir, "agent.sock"), tokens: filepath.Join(dir, "tokens.json")}
 	tok, _ := json.Marshal(map[string]any{"tokens": []agentapi.Token{{AgentID: "builder", Token: builderToken,
-		Scopes: []agent.Scope{agent.ScopeRead, agent.ScopeSim, agent.ScopeCapture, agent.EditScope("room1")}}}})
+		Scopes: []agent.Scope{agent.ScopeRead, agent.ScopeSim, agent.ScopeCapture, agent.EditScope("room1"), agent.ScopeFiles}}}})
 	if err := os.WriteFile(e.tokens, tok, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -513,5 +513,8 @@ func TestBridgeBadToken(t *testing.T) {
 	e.tokens = bad
 	c := startBridge(t, e)
 	c.send("initialize", map[string]any{"protocolVersion": "2024-11-05"}, false)
+	if got := c.send("tools/list", nil, false); !strings.Contains(string(got), `"tools":[]`) {
+		t.Fatal("bad token received a catalog")
+	}
 	c.fail("world", "list", nil, core.CodeDenied)
 }
