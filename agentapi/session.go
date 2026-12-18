@@ -221,6 +221,10 @@ func (p *Plugin) open(params agent.OpenParams) (*session, error) {
 			return nil, errorf(core.CodeInvalid, "API version %s is not served; this server speaks %s", params.APIVersion, agent.APIVersion)
 		}
 	}
+	// Keep token validation and session registration atomic with Revoke.
+	now := p.now()
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	var match *Token
 	for i := range p.tokens {
 		t := &p.tokens[i]
@@ -231,7 +235,6 @@ func (p *Plugin) open(params agent.OpenParams) (*session, error) {
 	if match == nil {
 		return nil, errorf(core.CodeDenied, "unknown agent or token")
 	}
-	now := p.now()
 	l := p.limits
 	s := &session{
 		agentID:  match.AgentID,
@@ -243,11 +246,9 @@ func (p *Plugin) open(params agent.OpenParams) (*session, error) {
 		ticks:    newBucket(l.Ticks, now),
 		camera:   defaultCamera(),
 	}
-	p.mu.Lock()
 	p.nextSess++
 	s.id = p.nextSess
 	p.sessions[s.id] = s
-	p.mu.Unlock()
 	return s, nil
 }
 
