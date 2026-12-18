@@ -67,11 +67,12 @@ func (p *Plugin) selectionSet(ctx context.Context, c *conn, params json.RawMessa
 	if err != nil {
 		return nil, err
 	}
+	pixels := s.pixels
 	if at := prm.At; at != nil {
 		if at[0] < 0 || at[1] < 0 || at[0] >= width || at[1] >= height {
 			return nil, errorf(core.CodeInvalid, "pixel %v is outside the %dx%d viewport; send the width and height of the capture it comes from", *at, width, height)
 		}
-		if err := s.pixels.take(int64(width*height), p.now(), "capture pixels"); err != nil {
+		if err := pixels.take(int64(width*height), p.now(), "capture pixels"); err != nil {
 			return nil, err
 		}
 	}
@@ -110,6 +111,9 @@ func (p *Plugin) selectionSet(ctx context.Context, c *conn, params json.RawMessa
 		p.fillSelection(s, w, ws, res)
 		return nil
 	})
+	if err == nil && prm.At != nil {
+		s.pixels = pixels
+	}
 	return res, err
 }
 

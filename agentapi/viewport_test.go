@@ -296,3 +296,35 @@ func TestSharedCaptureInterval(t *testing.T) {
 	params.Width = 32
 	first.fail(agent.MethodViewportCapture, params, core.CodeBusy)
 }
+
+// A client waiting for the shared draw slot must be able to retry without
+// rebuilding the scene or spending the pixels reserved for that retry.
+func TestThrottledCaptureWork(t *testing.T) {
+	var extractions int
+	cfg := agentapi.Config{
+		CaptureInterval: time.Minute,
+		Limits:          agent.Limits{CapturePixels: agent.Rate{PerSecond: 1, Burst: 2 * 320 * 180}},
+		Scene: func(_ *core.World, _ agentapi.Entities, dst *gfx.FramePacket) error {
+			extractions++
+			dst.Instances = make([]gfx.Instance, 1)
+			return nil
+		},
+	}
+	_, c := selectionRoom(t, cfg, idRendererPlugin{r: &idRenderer{id: id(3)}})
+	params := agent.ViewportParams{World: selWorld}
+	c.ok(agent.MethodViewportCapture, params, nil)
+	c.fail(agent.MethodSelectionSet, agent.SelectionSetParams{World: selWorld, At: &[2]int{5, 7}}, core.CodeBusy)
+	if extractions != 1 {
+		t.Errorf("throttled selection extracted %d scenes in total", extractions)
+	}
+	c.fail(agent.MethodViewportCapture, agent.ViewportParams{World: selWorld, WithIDs: true}, core.CodeBusy)
+	if extractions != 1 {
+		t.Errorf("throttled capture extracted %d scenes in total", extractions)
+	}
+	var result agent.CaptureResult
+	c.ok(agent.MethodViewportCapture, params, &result)
+	if !result.Cached {
+		t.Fatal("missed cached frame")
+	}
+	c.fail(agent.MethodViewportCapture, params, core.CodeQuota)
+}
