@@ -19,6 +19,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 	"uuid"
 
 	"github.com/trogonengine/agents/agentapi"
@@ -273,4 +274,57 @@ func TestUnixSocketAndTokenFile(t *testing.T) {
 		strings.Contains(audit.String(), tokenA) {
 		t.Errorf("audit log:\n%s", audit.String())
 	}
+}
+
+func TestSharedCaptureInterval(t *testing.T) {
+	fr := &fakeRenderer{}
+	h := newHarness(t, agentapi.Config{CaptureInterval: time.Minute}, rendererPlugin{r: fr})
+	first, second := h.session("a", tokenA), h.session("b", tokenB)
+	first.ok(agent.MethodWorldCreate, agent.CreateWorldParams{World: "edit:room1"}, nil)
+	params := agent.ViewportParams{World: "edit:room1"}
+	first.ok(agent.MethodViewportCapture, params, nil)
+	var cached agent.CaptureResult
+	first.ok(agent.MethodViewportCapture, params, &cached)
+	if !cached.Cached {
+		t.Fatal("cache miss")
+	}
+	second.ok(agent.MethodViewportDescribe, params, nil)
+	err := second.fail(agent.MethodViewportCapture, params, core.CodeBusy)
+	if err.Data.RetryAfterMS <= 0 || len(fr.frames) != 1 {
+		t.Fatal(err, len(fr.frames))
+	}
+	params.Width = 32
+	first.fail(agent.MethodViewportCapture, params, core.CodeBusy)
+}
+
+// A client waiting for the shared draw slot must be able to retry without
+// rebuilding the scene or spending the pixels reserved for that retry.
+func TestThrottledCaptureWork(t *testing.T) {
+	var extractions int
+	cfg := agentapi.Config{
+		CaptureInterval: time.Minute,
+		Limits:          agent.Limits{CapturePixels: agent.Rate{PerSecond: 1, Burst: 2 * 320 * 180}},
+		Scene: func(_ *core.World, _ agentapi.Entities, dst *gfx.FramePacket) error {
+			extractions++
+			dst.Instances = make([]gfx.Instance, 1)
+			return nil
+		},
+	}
+	_, c := selectionRoom(t, cfg, idRendererPlugin{r: &idRenderer{id: id(3)}})
+	params := agent.ViewportParams{World: selWorld}
+	c.ok(agent.MethodViewportCapture, params, nil)
+	c.fail(agent.MethodSelectionSet, agent.SelectionSetParams{World: selWorld, At: &[2]int{5, 7}}, core.CodeBusy)
+	if extractions != 1 {
+		t.Errorf("throttled selection extracted %d scenes in total", extractions)
+	}
+	c.fail(agent.MethodViewportCapture, agent.ViewportParams{World: selWorld, WithIDs: true}, core.CodeBusy)
+	if extractions != 1 {
+		t.Errorf("throttled capture extracted %d scenes in total", extractions)
+	}
+	var result agent.CaptureResult
+	c.ok(agent.MethodViewportCapture, params, &result)
+	if !result.Cached {
+		t.Fatal("missed cached frame")
+	}
+	c.fail(agent.MethodViewportCapture, params, core.CodeQuota)
 }

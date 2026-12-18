@@ -10,7 +10,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/trogonengine/agents/agentapi"
@@ -130,24 +129,28 @@ func TestPingPongPausesAlternatingWriters(t *testing.T) {
 // TestIdleWorkspaceExpires: a workspace no call names for 2 h is
 // discarded, and the next call naming it says so.
 func TestIdleWorkspaceExpires(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		h := newHarness(t, agentapi.Config{Limits: agent.Limits{RequestTimeoutMS: 3600_000}})
-		a := h.session("a", tokenA)
-		a.ok(agent.MethodWorldCreate, agent.CreateWorldParams{World: "ws:a"}, nil)
-		a.ok(agent.MethodSimStep, agent.StepParams{World: "ws:a", Ticks: 1}, nil)
-		time.Sleep(time.Hour)
-		a.ok(agent.MethodSimStep, agent.StepParams{World: "ws:a", Ticks: 1}, nil) // used: its clock restarts
-		time.Sleep(2*time.Hour - time.Second)
-		a.ok(agent.MethodWorldList, struct{}{}, nil)
-		a.ok(agent.MethodSimStateHash, agent.WorldParams{World: "ws:a"}, nil)
-		time.Sleep(2*time.Hour + time.Second)
-		a.ok(agent.MethodWorldList, struct{}{}, nil) // the sweep runs from calls
-		waitGone(t, a, "ws:a")
-		e := a.fail(agent.MethodSimStateHash, agent.WorldParams{World: "ws:a"}, core.CodeNotFound)
-		if !strings.Contains(e.Message, "discarded") {
-			t.Errorf("no notice of the expiry: %q", e.Message)
-		}
-	})
+	// Advance the idle clock without running millions of 5 ms driver frames.
+	base := time.Now()
+	var elapsed atomic.Int64
+	advance := func(d time.Duration) { elapsed.Add(int64(d)) }
+	h := newHarness(t, agentapi.Config{Now: func() time.Time {
+		return base.Add(time.Duration(elapsed.Load()))
+	}})
+	a := h.session("a", tokenA)
+	a.ok(agent.MethodWorldCreate, agent.CreateWorldParams{World: "ws:a"}, nil)
+	a.ok(agent.MethodSimStep, agent.StepParams{World: "ws:a", Ticks: 1}, nil)
+	advance(time.Hour)
+	a.ok(agent.MethodSimStep, agent.StepParams{World: "ws:a", Ticks: 1}, nil) // used: its clock restarts
+	advance(2*time.Hour - time.Second)
+	a.ok(agent.MethodWorldList, struct{}{}, nil)
+	a.ok(agent.MethodSimStateHash, agent.WorldParams{World: "ws:a"}, nil)
+	advance(2*time.Hour + time.Second)
+	a.ok(agent.MethodWorldList, struct{}{}, nil) // the sweep runs from calls
+	waitGone(t, a, "ws:a")
+	e := a.fail(agent.MethodSimStateHash, agent.WorldParams{World: "ws:a"}, core.CodeNotFound)
+	if !strings.Contains(e.Message, "discarded") {
+		t.Errorf("no notice of the expiry: %q", e.Message)
+	}
 }
 
 // TestForkRefusedBeforeAllocating: workspace.fork checks the session's
@@ -174,4 +177,14 @@ func TestForkRefusedBeforeAllocating(t *testing.T) {
 	}
 	a.ok(agent.MethodWorkspaceDiscard, agent.WorkspaceParams{World: "ws:1"}, nil)
 	a.ok(agent.MethodWorkspaceFork, agent.ForkParams{World: doc, Workspace: "ws:2"}, nil)
+}
+
+func TestDuplicateForkKeepsOriginal(t *testing.T) {
+	h := newHarness(t, agentapi.Config{Limits: agent.Limits{MaxWorkspaces: 2}}, store.New())
+	openDoc(t, h)
+	a := h.session("a", tokenA)
+	prm := agent.ForkParams{World: "edit:room.scene", Workspace: "ws:original"}
+	a.ok(agent.MethodWorkspaceFork, prm, nil)
+	a.fail(agent.MethodWorkspaceFork, prm, core.CodeConflict)
+	a.ok(agent.MethodWorkspaceDiscard, agent.WorkspaceParams{World: prm.Workspace}, nil)
 }

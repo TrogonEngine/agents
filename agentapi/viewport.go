@@ -361,7 +361,10 @@ func (p *Plugin) viewportCapture(ctx context.Context, c *conn, params json.RawMe
 	if err != nil {
 		return nil, err
 	}
-	if err := c.sess.pixels.take(int64(w*h), p.now(), "capture pixels"); err != nil {
+	// The connection owns its pixel bucket. Reserve against a copy so a
+	// throttled request can retry without losing the cost of a whole frame.
+	pixels := c.sess.pixels
+	if err := pixels.take(int64(w*h), p.now(), "capture pixels"); err != nil {
 		return nil, err
 	}
 	var overlay *image.RGBA
@@ -374,10 +377,16 @@ func (p *Plugin) viewportCapture(ctx context.Context, c *conn, params json.RawMe
 	var pix []byte
 	for {
 		res, pix, err = p.captureOnce(ctx, c.sess, &prm, cam, w, h)
+		// Never sleep on the App goroutine for a throttled redraw. Only
+		// callers explicitly waiting for settlement wait on this connection.
+		delay := 10 * time.Millisecond
 		if err != nil {
-			return nil, err
-		}
-		if !prm.Settle || (res.Settled && res.PendingLoads == 0) {
+			var busy *apiError
+			if !prm.Settle || p.cfg.CaptureInterval <= 0 || !errors.As(err, &busy) || busy.code != core.CodeBusy || busy.retry <= 0 {
+				return nil, err
+			}
+			delay = busy.retry
+		} else if !prm.Settle || (res.Settled && res.PendingLoads == 0) {
 			break
 		}
 		// settle: let frames run so loads complete, then draw again,
@@ -385,9 +394,10 @@ func (p *Plugin) viewportCapture(ctx context.Context, c *conn, params json.RawMe
 		select {
 		case <-ctx.Done():
 			return nil, &apiError{code: core.CodeQuota, msg: "the capture did not settle before the request's deadline: assets are still loading; capture without settle to see pending_loads"}
-		case <-time.After(10 * time.Millisecond):
+		case <-time.After(delay):
 		}
 	}
+	c.sess.pixels = pixels
 	// Encode off the App goroutine.
 	img := &image.NRGBA{Pix: pix, Stride: 4 * w, Rect: image.Rect(0, 0, w, h)}
 	if overlay != nil {
@@ -454,13 +464,13 @@ func (p *Plugin) captureOnce(ctx context.Context, s *session, prm *agent.Viewpor
 			res.Settled, res.Cached = true, true
 			return nil
 		}
-		pix = make([]byte, w*h*4)
 		pk, pending, err := p.capturePacket(wd, ws, cam, w, h)
 		if err != nil {
 			return err
 		}
+		pix = make([]byte, w*h*4)
 		res.PendingLoads = pending
-		settled, err := renderSettled(r, &pk, pix, p.now().Add(captureSettleTime), p.now)
+		settled, err := p.renderSettled(r, &pk, pix)
 		if err != nil {
 			return err
 		}
@@ -490,6 +500,14 @@ func (p *Plugin) captureOnce(ctx context.Context, s *session, prm *agent.Viewpor
 // with a view of its own. pending counts the objects left out because an
 // asset is still loading.
 func (p *Plugin) capturePacket(wd *core.World, ws *worldState, cam agent.Camera, w, h int) (pk gfx.FramePacket, pending int, err error) {
+	// Both capture and pixel picking run here on the App goroutine.
+	// Reject a busy slot before asset requests, extraction and readback
+	// allocation. Cache hits bypass this path. Only a draw spends the slot.
+	if p.cfg.CaptureInterval > 0 {
+		if wait := p.nextCapture.Sub(p.now()); wait > 0 {
+			return pk, 0, &apiError{code: core.CodeBusy, msg: "capture rate limited", retry: wait}
+		}
+	}
 	ex, hasEx := p.app.Resource[gfx.SceneExtractor]()
 	if p.cfg.Scene != nil {
 		if err := p.cfg.Scene(wd, ws.ents, &pk); err != nil {
@@ -518,7 +536,13 @@ const captureSettleTime = 2 * time.Second
 // renderSettled draws pk and reads view 0 into pix, again until the
 // renderer has settled for pk's revision (render.settled, §6) or the
 // deadline passes. It reports whether it settled.
-func renderSettled(r gfx.Renderer, pk *gfx.FramePacket, pix []byte, deadline time.Time, now func() time.Time) (bool, error) {
+func (p *Plugin) renderSettled(r gfx.Renderer, pk *gfx.FramePacket, pix []byte) (bool, error) {
+	now := p.now
+	start := now()
+	if interval := p.cfg.CaptureInterval; interval > 0 {
+		p.nextCapture = start.Add(interval)
+	}
+	deadline := start.Add(captureSettleTime)
 	for {
 		if err := r.Render(pk); err != nil {
 			return false, &apiError{code: core.CodeInternal, msg: "rendering the capture failed: " + err.Error()}
@@ -530,7 +554,7 @@ func renderSettled(r gfx.Renderer, pk *gfx.FramePacket, pix []byte, deadline tim
 		if st.Settled {
 			return true, nil
 		}
-		if now().After(deadline) {
+		if p.cfg.CaptureInterval > 0 || now().After(deadline) {
 			return false, nil
 		}
 		if st.PendingPipelines > 0 {

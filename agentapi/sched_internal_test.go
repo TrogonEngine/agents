@@ -3,6 +3,7 @@
 package agentapi
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -63,5 +64,114 @@ func TestDeficitRoundRobin(t *testing.T) {
 	ratio := float64(used[1]) / float64(used[2])
 	if ratio < 0.6 || ratio > 1.7 {
 		t.Errorf("agent time %v vs %v: unfair", used[1], used[2])
+	}
+}
+
+// A sweep can retire adjacent entries in the same tick. A newly created
+// workspace must keep its own idle clock even if other entries were removed.
+func TestExpireAdjacentWorkspaces(t *testing.T) {
+	now := time.Now()
+	s := &session{id: 1}
+	p := &Plugin{sessions: map[uint32]*session{1: s}, now: func() time.Time { return now }}
+	p.limits.MaxWorkspaces = 3
+	for _, name := range []string{"ws:a", "ws:b", "ws:c"} {
+		if err := p.trackWorkspace(s, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p.expireWorkspaces()
+	now = now.Add(workspaceTTL)
+	if err := p.touchWorld(s, "ws:c"); err != nil {
+		t.Fatal(err)
+	}
+	p.expireWorkspaces()
+	if len(s.workspaces) != 1 || s.workspaces[0] != "ws:c" {
+		t.Fatalf("expected only the active workspace, got %v", s.workspaces)
+	}
+	for _, name := range []string{"ws:a", "ws:b"} {
+		if err := p.touchWorld(s, name); core.CodeOf(err) != core.CodeNotFound {
+			t.Fatalf("missing expiry notice for %s: %v", name, err)
+		}
+	}
+}
+
+func TestSchedulerForgetsClosedSessions(t *testing.T) {
+	live := &session{id: 1}
+	p := &Plugin{sessions: map[uint32]*session{1: live}}
+	p.newFrame()
+	p.charge(1, time.Millisecond)
+	for id := uint32(2); id < 1002; id++ {
+		s := &session{id: id}
+		p.sessions[id] = s
+		p.charge(id, time.Millisecond)
+		p.sched.waiting[id] = true
+		p.close(s)
+	}
+	p.newFrame()
+	sc := &p.sched
+	if len(sc.est) != 1 || len(sc.deficit) != 1 || len(sc.last) != 0 || sc.est[1] != time.Millisecond {
+		t.Fatalf("estimates %d, deficits %d, previous waiters %d, live cost %v", len(sc.est), len(sc.deficit), len(sc.last), sc.est[1])
+	}
+}
+
+func TestRetireUnderQueuePressure(t *testing.T) {
+	p := NewPlugin(Config{StepOnly: true})
+	app := core.NewApp(p)
+	if err := app.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer app.Shutdown()
+	for _, name := range []string{"ws:gone", "ws:reused"} {
+		w, err := app.CreateWorld(core.WorldConfig{Name: name, Mode: core.WorldPlay, StepOnly: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.MustResource[*worldState]().owner = 1
+	}
+	for {
+		err := app.Post(func() {})
+		if errors.Is(err, core.ErrDoQueueFull) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	p.retireWorkspaces([]retiredWorkspace{{"ws:gone", 1}, {"ws:reused", 1}})
+	w, _ := app.World("ws:reused")
+	w.MustResource[*worldState]().owner = 2
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); {
+		if err := app.Frame(0); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := app.World("ws:gone"); !ok {
+			if _, ok := app.World("ws:reused"); !ok {
+				t.Fatal("destroyed another session's world")
+			}
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("cleanup lost when the safe point queue was full")
+}
+
+func TestIdleNoticesBoundedAndReleased(t *testing.T) {
+	now := time.Now()
+	s := &session{id: 1}
+	p := NewPlugin(Config{Now: func() time.Time { return now }})
+	p.sessions[s.id] = s
+	for _, name := range []string{"ws:first", "ws:next", "ws:last"} {
+		if err := p.trackWorkspace(s, name); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(workspaceTTL)
+		p.expireWorkspaces()
+	}
+	if len(s.used) != 0 || len(s.expired) != 1 || s.expired[0] != "ws:last" {
+		t.Fatalf("unexpected tracking: %v, %v", s.used, s.expired)
+	}
+	p.close(s)
+	if err := p.trackWorkspace(s, "ws:late"); core.CodeOf(err) != core.CodeDenied || s.used != nil || s.expired != nil {
+		t.Fatalf("closed session acquired workspace or retained tracking: %v", err)
 	}
 }

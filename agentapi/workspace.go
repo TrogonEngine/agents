@@ -76,9 +76,6 @@ func (p *Plugin) workspaceFork(ctx context.Context, c *conn, params json.RawMess
 	}
 	p.mu.Lock()
 	n := len(s.workspaces)
-	if n < p.limits.MaxWorkspaces {
-		s.workspaces = append(s.workspaces, prm.Workspace) // reserved; released on failure
-	}
 	p.mu.Unlock()
 	if n >= p.limits.MaxWorkspaces {
 		return nil, errorf(core.CodeQuota, "the session holds %d workspaces; the limit is %d: discard one first", n, p.limits.MaxWorkspaces)
@@ -92,7 +89,7 @@ func (p *Plugin) workspaceFork(ctx context.Context, c *conn, params json.RawMess
 		if _, ok := p.app.World(prm.Workspace); ok {
 			return errorf(core.CodeConflict, "a world named %q already exists", prm.Workspace)
 		}
-		if err := p.forkQuota(forkSize(d.World()), p.heldForks(s, prm.Workspace)); err != nil {
+		if err := p.forkQuota(forkSize(d.World()), p.heldForks(s)); err != nil {
 			return err
 		}
 		ws, err := d.Fork(prm.Workspace)
@@ -102,13 +99,13 @@ func (p *Plugin) workspaceFork(ctx context.Context, c *conn, params json.RawMess
 		w := ws.World()
 		state := w.MustResource[*worldState]()
 		state.owner = s.id
+		if err := p.trackWorkspace(s, prm.Workspace); err != nil {
+			return errors.Join(err, ws.Discard())
+		}
 		res.World = p.info(w, state)
 		return nil
 	})
 	if err != nil {
-		p.mu.Lock()
-		s.workspaces = slices.DeleteFunc(s.workspaces, func(n string) bool { return n == prm.Workspace })
-		p.mu.Unlock()
 		return nil, err
 	}
 	return res, nil
@@ -127,15 +124,14 @@ func forkSize(w *core.World) int64 {
 	return int64(st.Len()) * forkBytesPerEntity
 }
 
-// heldForks estimates what s's workspaces hold now, the same way, leaving
-// out the one being reserved.
-func (p *Plugin) heldForks(s *session, reserved string) int64 {
+// heldForks estimates what s's workspaces hold now, before the new fork.
+func (p *Plugin) heldForks(s *session) int64 {
 	p.mu.Lock()
 	names := slices.Clone(s.workspaces)
 	p.mu.Unlock()
 	var held int64
 	for _, name := range names {
-		if w, ok := p.app.World(name); ok && name != reserved {
+		if w, ok := p.app.World(name); ok {
 			held += forkSize(w)
 		}
 	}
@@ -226,7 +222,7 @@ func (p *Plugin) workspaceMerge(ctx context.Context, c *conn, params json.RawMes
 	})
 	if discard {
 		p.mu.Lock()
-		s.workspaces = slices.DeleteFunc(s.workspaces, func(n string) bool { return n == prm.World })
+		s.forgetWorkspace(prm.World)
 		p.mu.Unlock()
 	}
 	if err != nil {
@@ -252,7 +248,7 @@ func (p *Plugin) workspaceDiscard(ctx context.Context, c *conn, params json.RawM
 		return nil, err
 	}
 	p.mu.Lock()
-	s.workspaces = slices.DeleteFunc(s.workspaces, func(n string) bool { return n == prm.World })
+	s.forgetWorkspace(prm.World)
 	p.mu.Unlock()
 	return struct{}{}, nil
 }
