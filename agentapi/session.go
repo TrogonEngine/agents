@@ -51,6 +51,8 @@ type session struct {
 
 	// Guarded by Plugin.mu.
 	workspaces []string
+	used       map[string]time.Time // workspace idle clocks
+	expired    []string             // bounded idle expiry notices
 	leases     []string
 	closed     bool
 	ctl        sessionCtl                 // control.go
@@ -265,27 +267,17 @@ func (p *Plugin) close(s *session) {
 			delete(p.leases, w)
 		}
 	}
-	ws := slices.Clone(s.workspaces)
+	var gone []retiredWorkspace
+	for _, name := range s.workspaces {
+		gone = append(gone, retiredWorkspace{name, s.id})
+	}
+	s.workspaces, s.used, s.expired = nil, nil, nil
 	p.mu.Unlock()
+	p.sched.mu.Lock()
+	p.sched.prune = true
+	p.sched.mu.Unlock()
 	s.jobs.close()
-	if len(ws) == 0 || p.app == nil {
-		return
-	}
-	// Fire and forget: the App may be shutting down, in which case every
-	// world goes anyway.
-	_ = p.app.Post(func() {
-		for _, name := range ws {
-			if w, ok := p.app.World(name); ok {
-				if err := p.app.DestroyWorld(w); err != nil {
-					p.log.Warn("agentapi: destroy workspace of a closed session", "world", name, "err", err)
-				}
-			}
-		}
-	})
-	select {
-	case p.wake <- struct{}{}:
-	default:
-	}
+	p.retireWorkspaces(gone)
 }
 
 // lease makes s the one agent writer of an edit world (blueprint §10,

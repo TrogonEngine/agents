@@ -302,7 +302,6 @@ type Plugin struct {
 	ctl        controlState            // control.go
 	sched      scheduler               // sched.go
 	pingPong   map[string]*fieldWrites // pingpong.go, under mu
-	wsState    workspaceState          // sched.go
 	maintained time.Time
 	wsQuota    int64 // workspace memory quota; 0 is defaultWorkspaceQuota (sched.go)               // control.go: the last sweep, under mu
 	idem       map[string]*idemEntry

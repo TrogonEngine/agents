@@ -22,6 +22,7 @@ package agentapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -54,6 +55,7 @@ type scheduler struct {
 
 	mu     sync.Mutex // guards marker and the stats
 	marker bool       // a frame marker is posted
+	prune  bool       // a session ended since the previous frame
 	stats  FrameStats
 }
 
@@ -91,6 +93,14 @@ func (p *Plugin) runScheduled(ctx context.Context, fn func() error) error {
 			// The marker that starts the next frame's budget, posted from
 			// the safe point so it runs first in the next one.
 			p.ensureMarker()
+			if sid != 0 {
+				p.mu.Lock()
+				active := p.sessions[sid] != nil
+				p.mu.Unlock()
+				if !active {
+					return errorf(core.CodeDenied, "the session closed while the request was queued")
+				}
+			}
 			if !p.admit(sid) {
 				deferred = true
 				return nil
@@ -139,14 +149,33 @@ func (p *Plugin) frameMarker() {
 
 func (p *Plugin) newFrame() {
 	sc := &p.sched
+	sc.mu.Lock()
+	prune := sc.prune
+	sc.prune = false
 	if sc.jobs > 0 {
-		sc.mu.Lock()
 		sc.stats.Frames++
 		sc.stats.Max = max(sc.stats.Max, sc.spent)
 		if sc.jobs > 1 {
 			sc.stats.MaxMulti = max(sc.stats.MaxMulti, sc.spent)
 		}
-		sc.mu.Unlock()
+	}
+	sc.mu.Unlock()
+	if prune {
+		// Only the App goroutine mutates scheduling state. Keep a detached
+		// session's credit until its resume grace period actually expires.
+		p.mu.Lock()
+		for id := range sc.deficit {
+			if id != 0 && p.sessions[id] == nil {
+				delete(sc.deficit, id)
+				delete(sc.est, id)
+			}
+		}
+		for id := range sc.waiting {
+			if id != 0 && p.sessions[id] == nil {
+				delete(sc.waiting, id)
+			}
+		}
+		p.mu.Unlock()
 	}
 	sc.frame++
 	sc.spent, sc.jobs = 0, 0
@@ -200,70 +229,120 @@ func (p *Plugin) charge(sid uint32, d time.Duration) {
 	sc.est[sid] = max(d, sc.est[sid]-sc.est[sid]/8)
 }
 
-// workspaceState is the workspaces' idle tracking, guarded by Plugin.mu.
-type workspaceState struct {
-	used    map[string]time.Time // workspace -> last call naming it
-	expired map[string]uint32    // discarded idle workspace -> its session
+// trackWorkspace records ownership only after creation succeeded. A kick
+// can race an in-flight create, so the caller must discard an unclaimed world.
+func (p *Plugin) trackWorkspace(s *session, name string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if s.closed {
+		return errorf(core.CodeDenied, "session closed during workspace creation")
+	}
+	s.workspaces = append(s.workspaces, name)
+	if s.used == nil {
+		s.used = make(map[string]time.Time)
+	}
+	s.used[name] = p.now()
+	s.expired = slices.DeleteFunc(s.expired, func(n string) bool { return n == name })
+	return nil
 }
 
-// touchWorld notes a call naming world, for the idle TTL, and reports a
-// workspace of s that expired.
+// Caller holds Plugin.mu.
+func (s *session) forgetWorkspace(name string) {
+	s.workspaces = slices.DeleteFunc(s.workspaces, func(n string) bool { return n == name })
+	delete(s.used, name)
+}
+
+// touchWorld renews only the owner's idle clock and consumes a pending
+// expiry notice once. Names reused in another session have their own clock.
 func (p *Plugin) touchWorld(s *session, world string) error {
 	if world == "" {
 		return nil
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if owner, gone := p.wsState.expired[world]; gone && owner == s.id {
-		delete(p.wsState.expired, world)
+	if i := slices.Index(s.expired, world); i >= 0 {
+		s.expired = slices.Delete(s.expired, i, i+1)
 		return errorf(core.CodeNotFound, "workspace %s was discarded after %v idle; create it again", world, workspaceTTL)
 	}
-	if slices.Contains(s.workspaces, world) {
-		if p.wsState.used == nil {
-			p.wsState.used = map[string]time.Time{}
-		}
-		p.wsState.used[world] = p.now()
+	if _, ok := s.used[world]; ok {
+		s.used[world] = p.now()
 	}
 	return nil
 }
 
-// expireWorkspaces discards the workspaces idle for workspaceTTL.
+type retiredWorkspace struct {
+	name  string
+	owner uint32
+}
+
+// expireWorkspaces discards all idle workspaces in a single sweep.
 func (p *Plugin) expireWorkspaces() {
 	now := p.now()
-	var gone []string
+	var gone []retiredWorkspace
 	p.mu.Lock()
 	for _, s := range p.sessions {
-		for _, w := range s.workspaces {
-			if p.wsState.used == nil {
-				p.wsState.used = map[string]time.Time{}
+		s.workspaces = slices.DeleteFunc(s.workspaces, func(name string) bool {
+			if now.Sub(s.used[name]) < workspaceTTL {
+				return false
 			}
-			used, ok := p.wsState.used[w]
-			if !ok {
-				p.wsState.used[w] = now // first seen: start its clock
-				continue
+			gone = append(gone, retiredWorkspace{name, s.id})
+			delete(s.used, name)
+			// Limit notices for clients that continually use fresh names.
+			if len(s.expired) >= p.limits.MaxWorkspaces && len(s.expired) > 0 {
+				s.expired = slices.Delete(s.expired, 0, 1)
 			}
-			if now.Sub(used) >= workspaceTTL {
-				gone = append(gone, w)
-				if p.wsState.expired == nil {
-					p.wsState.expired = map[string]uint32{}
-				}
-				p.wsState.expired[w] = s.id
-				delete(p.wsState.used, w)
-				s.workspaces = slices.DeleteFunc(s.workspaces, func(x string) bool { return x == w })
-			}
-		}
+			s.expired = append(s.expired, name)
+			return true
+		})
 	}
 	p.mu.Unlock()
+	p.retireWorkspaces(gone)
+}
+
+// Clean up at the next safe point. Never destroy a replacement owned by
+// another session if a queued cleanup outlives the original world.
+func (p *Plugin) retireWorkspaces(gone []retiredWorkspace) {
 	if len(gone) == 0 || p.app == nil {
 		return
 	}
-	for _, w := range gone {
-		p.log.Info("agentapi: discarded an idle workspace", "world", w, "idle", workspaceTTL)
+	destroy := func() {
+		for _, old := range gone {
+			w, ok := p.app.World(old.name)
+			if !ok {
+				continue
+			}
+			if state, ok := w.Resource[*worldState](); ok && state.owner == old.owner {
+				if err := p.app.DestroyWorld(w); err != nil {
+					p.log.Warn("agentapi: discard workspace", "world", old.name, "err", err)
+				}
+			}
+		}
 	}
-	_ = p.app.Post(func() {
-		for _, name := range gone {
-			if w, ok := p.app.World(name); ok {
-				_ = p.app.DestroyWorld(w)
+	post := func() bool {
+		err := p.app.Post(destroy)
+		select {
+		case p.wake <- struct{}{}:
+		default:
+		}
+		// Shutdown destroys all worlds. Only a full queue needs a retry.
+		return !errors.Is(err, core.ErrDoQueueFull)
+	}
+	if post() {
+		return
+	}
+	// Never wait in the connection or on the App goroutine. A task belongs
+	// to the plugin and stops on shutdown even if frames stop advancing.
+	_ = p.group.Go("workspace cleanup", func(ctx context.Context) error {
+		retry := time.NewTicker(10 * time.Millisecond)
+		defer retry.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-retry.C:
+				if post() {
+					return nil
+				}
 			}
 		}
 	})

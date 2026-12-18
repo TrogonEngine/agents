@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -255,17 +256,17 @@ func (p *Plugin) worldCreate(ctx context.Context, c *conn, params json.RawMessag
 		}
 		ws := w.MustResource[*worldState]()
 		ws.owner = s.id
+		if kind == agent.WorldWorkspace {
+			if err := p.trackWorkspace(s, prm.World); err != nil {
+				return errors.Join(err, p.app.DestroyWorld(w))
+			}
+		}
 		res.World = p.info(w, ws)
 		res.Revision = ws.rev
 		return nil
 	})
 	if err != nil {
 		return nil, err
-	}
-	if kind == agent.WorldWorkspace {
-		p.mu.Lock()
-		s.workspaces = append(s.workspaces, prm.World)
-		p.mu.Unlock()
 	}
 	return res, nil
 }
@@ -295,7 +296,7 @@ func (p *Plugin) worldDestroy(ctx context.Context, c *conn, params json.RawMessa
 		return nil, err
 	}
 	p.mu.Lock()
-	s.workspaces = slices.DeleteFunc(s.workspaces, func(n string) bool { return n == prm.World })
+	s.forgetWorkspace(prm.World)
 	if p.leases[prm.World] == s.id {
 		delete(p.leases, prm.World)
 		s.leases = slices.DeleteFunc(s.leases, func(n string) bool { return n == prm.World })

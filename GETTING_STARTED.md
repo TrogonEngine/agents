@@ -40,6 +40,12 @@ The token stays in its file and never appears on the command line. With the API 
 
 In the host, `Plugin.Presence` says what to highlight and `Plugin.Pause` stops a session. The [method reference](docs/agent-api.md) is generated from the code.
 
+## Session cleanup
+
+Use `session.close` when a client has finished. Closing a session cancels its jobs, releases its leases and schedules its workspaces for deletion. A dropped connection instead keeps that state for 60 seconds so the client can call `session.resume` with its single-use resume token.
+
+A workspace expires after two hours without a call naming it. The next maintenance sweep discards idle workspaces together. Each session keeps at most `MaxWorkspaces` recent expiry notices. Explicitly discard a fork with `workspace.discard` when you no longer need it.
+
 ## Test
 
 ```sh
