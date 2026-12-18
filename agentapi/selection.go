@@ -264,7 +264,7 @@ func (p *Plugin) pickAt(w *core.World, ws *worldState, cam agent.Camera, width, 
 		}
 		settled := true
 		if pending == 0 && len(pk.Instances) > 0 {
-			if settled, err = renderSettled(r, &pk, make([]byte, width*height*4), p.now().Add(captureSettleTime), p.now); err != nil {
+			if settled, err = p.renderSettled(r, &pk, make([]byte, width*height*4)); err != nil {
 				return uuid.UUID{}, "", err
 			}
 		}

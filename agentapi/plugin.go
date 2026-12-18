@@ -90,6 +90,10 @@ type Config struct {
 	// Limits are the hard limits and per-session rates; a zero field takes
 	// its default (see [DefaultLimits]).
 	Limits agent.Limits
+	// CaptureInterval sets the minimum time between new viewport draws
+	// across sessions. Cache hits and text queries bypass it. Zero leaves
+	// rendering unrestricted. Simulation never waits for the next draw.
+	CaptureInterval time.Duration
 	// ReadOnly refuses every method that changes a world (blueprint §10,
 	// read-only toggle). See also [Plugin.SetReadOnly].
 	ReadOnly bool
@@ -262,9 +266,10 @@ func withDefaults(l agent.Limits) agent.Limits {
 type Plugin struct {
 	assetFiles sync.Mutex
 	core.BasePlugin
-	roots  prefabRoots // viewport_grounded.go
-	cfg    Config
-	limits agent.Limits
+	roots       prefabRoots // viewport_grounded.go
+	cfg         Config
+	limits      agent.Limits
+	nextCapture time.Time // App goroutine only
 	// useStore is set by Build: worlds use the world store's adapter.
 	useStore bool
 	now      func() time.Time

@@ -19,6 +19,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 	"uuid"
 
 	"github.com/trogonengine/agents/agentapi"
@@ -273,4 +274,25 @@ func TestUnixSocketAndTokenFile(t *testing.T) {
 		strings.Contains(audit.String(), tokenA) {
 		t.Errorf("audit log:\n%s", audit.String())
 	}
+}
+
+func TestSharedCaptureInterval(t *testing.T) {
+	fr := &fakeRenderer{}
+	h := newHarness(t, agentapi.Config{CaptureInterval: time.Minute}, rendererPlugin{r: fr})
+	first, second := h.session("a", tokenA), h.session("b", tokenB)
+	first.ok(agent.MethodWorldCreate, agent.CreateWorldParams{World: "edit:room1"}, nil)
+	params := agent.ViewportParams{World: "edit:room1"}
+	first.ok(agent.MethodViewportCapture, params, nil)
+	var cached agent.CaptureResult
+	first.ok(agent.MethodViewportCapture, params, &cached)
+	if !cached.Cached {
+		t.Fatal("cache miss")
+	}
+	second.ok(agent.MethodViewportDescribe, params, nil)
+	err := second.fail(agent.MethodViewportCapture, params, core.CodeBusy)
+	if err.Data.RetryAfterMS <= 0 || len(fr.frames) != 1 {
+		t.Fatal(err, len(fr.frames))
+	}
+	params.Width = 32
+	first.fail(agent.MethodViewportCapture, params, core.CodeBusy)
 }
