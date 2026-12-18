@@ -2,7 +2,7 @@
 
 Let Codex or Claude Code propose scene edits, explain playtest failures and suggest tests. A person reviews each proposal, and every applied change can be undone.
 
-[Documentation](https://trogonengine.github.io/docs/agents/) · [All modules](https://trogonengine.github.io/docs/#modules) · [Changelog](CHANGELOG.md)
+[Documentation](https://trogonengine.github.io/docs/agents/) · [All modules](https://trogonengine.github.io/docs/modules/) · [Changelog](https://trogonengine.github.io/docs/changelogs/agents/)
 
 ## Install
 
@@ -55,6 +55,6 @@ GOWORK=off CGO_ENABLED=0 go test -tags agentapi -short ./...
 
 ## Releases and license
 
-Trogon is before 1.0, so a release can change an API or a file format in place. Each module has its own [version](VERSION) and tag. The [SDK](https://github.com/TrogonEngine/trogon) tests updates before it adopts them. See the [release policy](https://github.com/TrogonEngine/trogon/blob/main/docs/versions.md).
+Trogon is before 1.0, so a release can change an API or a file format in place. Each module has its own [version](VERSION) and tag. The [SDK](https://trogonengine.github.io/docs/trogon/) tests updates before it adopts them. See the [release policy](https://trogonengine.github.io/docs/trogon/versions/).
 
 No license has been chosen for this module yet.
