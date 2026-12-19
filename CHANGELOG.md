@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.1.0-alpha.7 - 2026-12-16
+
+### Added
+
+- feat(agentapi): structural batches go through the open document ([#21](https://github.com/TrogonEngine/agents/pull/21))
+- feat(agentapi): captures draw a UI screen over the world ([#20](https://github.com/TrogonEngine/agents/pull/20))
+- feat(agentapi): select, move, turn and resize entities beside the human ([#17](https://github.com/TrogonEngine/agents/pull/17))
+- feat(agentapi): entity lookup, performance, jobs and reload ([#18](https://github.com/TrogonEngine/agents/pull/18))
+
+[Full comparison](https://github.com/TrogonEngine/agents/compare/v0.1.0-alpha.6...v0.1.0-alpha.7)
+
 ## v0.1.0-alpha.6 - 2026-12-16
 
 ### Breaking changes
