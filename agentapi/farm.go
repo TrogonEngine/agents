@@ -8,6 +8,7 @@ import (
 	"errors"
 	"time"
 
+	request "github.com/trogonengine/agents/internal/params"
 	"github.com/trogonengine/core"
 	"github.com/trogonengine/core/contracts/agent"
 	"github.com/trogonengine/playtest"
@@ -52,13 +53,7 @@ type farmSeed struct {
 // simFarm runs a saved or inline scenario over seeds, within the call or
 // as a job.
 func (p *Plugin) simFarm(ctx context.Context, c *conn, params json.RawMessage) (any, error) {
-	in, err := decode[struct {
-		Name     string          `json:"name"`
-		Scenario json.RawMessage `json:"scenario"`
-		Seeds    []uint64        `json:"seeds"`
-		Workers  int             `json:"workers"`
-		Job      bool            `json:"job"` // run as a job (jobs.go)
-	}](params)
+	in, err := decode[request.Farm](params)
 	if err != nil {
 		return nil, err
 	}

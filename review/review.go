@@ -359,7 +359,7 @@ func (d *Desk) Compare(actor, id string, choices map[string]merge.Side) (Proposa
 		conflicts = append(conflicts, Conflict{c.Path, c.Reason, compact(c.Base), compact(c.Ours), compact(c.Theirs)})
 	}
 	digest := proposalDigest(d.digest, result)
-	if digest != e.digest && e.status == Approved {
+	if e.status == Approved && (digest != e.digest || len(conflicts) > 0) {
 		e.status = Open
 	}
 	e.base, e.result, e.digest, e.changes, e.conflicts, e.stale = d.digest, result, digest, changes, conflicts, false
@@ -408,6 +408,8 @@ func (d *Desk) Apply(actor, id string) (string, error) {
 	case err != nil:
 	case e.base != d.digest:
 		err = fmt.Errorf("%w: %s was written against %s but the scene is %s; compare it again", ErrStale, id, short(e.base), short(d.digest))
+	case len(e.conflicts) > 0:
+		err = fmt.Errorf("resolve %d conflicts before applying %s", len(e.conflicts), id)
 	case e.status != Approved:
 		err = fmt.Errorf("approve %s before applying it", id)
 	}

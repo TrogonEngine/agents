@@ -52,6 +52,15 @@ func TestStructuralBatchOnOpenDocument(t *testing.T) {
 		setDoor(7),
 	}
 	var dry, res agent.BatchResult
+	for _, commands := range [][]agent.BatchCommand{
+		{{Op: agent.OpSpawn, Entity: frame, Components: map[string]map[string]json.RawMessage{"world.global_transform": {}, "world.transform": {}}}},
+		{{Op: agent.OpSpawn, Entity: frame}, {Op: agent.OpAdd, Entity: frame, Component: "world.global_transform"}, {Op: agent.OpAdd, Entity: frame, Component: "world.transform"}},
+	} {
+		c.ok(agent.MethodCmdBatch, agent.BatchParams{World: doc, Commands: commands, DryRun: true}, &dry)
+		if docSnapshot(t, h, d) != before {
+			t.Fatal("transform rollback changed the document")
+		}
+	}
 	c.ok(agent.MethodCmdBatch, agent.BatchParams{World: doc, Commands: build, DryRun: true}, &dry)
 	if docSnapshot(t, h, d) != before {
 		t.Fatal("a dry run changed the document")

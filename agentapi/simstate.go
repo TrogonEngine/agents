@@ -20,15 +20,16 @@ import (
 // A checkpoint holds what the state hash covers of the world's entity
 // storage (the store's classes in core.SnapshotPersist, through the one
 // world serializer of contracts/world; the stand-in store's copy) and the
-// tick. Restoring one puts both back, so the same inputs then give the
-// same state hashes as the run the checkpoint was taken in (the restore
-// equivalence gate, §15.2). Stage A limits:
+// tick. The resource checkpoint also preserves pending core command
+// batches. Restore discards later submissions, so the same inputs then
+// give the same state hashes as the run the checkpoint was taken in
+// (the restore equivalence gate, §15.2). Stage A limits:
 //
-//   - The App's clock is shared by every world, so a restore rewinds it,
-//     and is refused while another play world exists.
-//   - Input state (keys held, queued events) is the App's, not the
-//     world's, and is not part of a checkpoint: release held keys before
-//     taking one.
+//   - A step-only world saves its own tick and input. Other play worlds
+//     share the App clock. Rewinding it is refused while another play
+//     world shares it.
+//   - Shared App input is outside the checkpoint. Release held keys
+//     before capturing a world that uses it.
 //   - World resources must either participate in the checkpoint or
 //     explicitly declare that they hold no independent simulation state.
 //

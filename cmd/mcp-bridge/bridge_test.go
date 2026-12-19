@@ -20,6 +20,7 @@ import (
 	"image"
 	"image/png"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -134,7 +135,7 @@ func startEngine(t *testing.T, device core.Plugin) *testEngine {
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	e := &testEngine{socket: filepath.Join(dir, "agent.sock"), tokens: filepath.Join(dir, "tokens.json")}
 	tok, _ := json.Marshal(map[string]any{"tokens": []agentapi.Token{{AgentID: "builder", Token: builderToken,
-		Scopes: []agent.Scope{agent.ScopeRead, agent.ScopeSim, agent.ScopeCapture, agent.EditScope("room1")}}}})
+		Scopes: []agent.Scope{agent.ScopeRead, agent.ScopeSim, agent.ScopeCapture, agent.EditScope("room1"), agent.ScopeFiles}}}})
 	if err := os.WriteFile(e.tokens, tok, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -169,12 +170,13 @@ func startEngine(t *testing.T, device core.Plugin) *testEngine {
 
 // mcpClient drives the bridge child process over its stdio.
 type mcpClient struct {
-	t      *testing.T
-	cmd    *exec.Cmd
-	in     io.WriteCloser
-	out    *bufio.Reader
-	stderr bytes.Buffer
-	id     int
+	t           *testing.T
+	cmd         *exec.Cmd
+	in          io.WriteCloser
+	out         *bufio.Reader
+	stderr      bytes.Buffer
+	id          int
+	toolChanges int
 }
 
 func startBridge(t *testing.T, e *testEngine) *mcpClient {
@@ -221,22 +223,29 @@ func (c *mcpClient) send(method string, params any, notify bool) json.RawMessage
 	if notify {
 		return nil
 	}
-	line, err := c.out.ReadBytes('\n')
-	if err != nil {
-		c.t.Fatalf("read: %v\n%s", err, c.stderr.String())
+	for {
+		line, err := c.out.ReadBytes('\n')
+		if err != nil {
+			c.t.Fatalf("read: %v\n%s", err, c.stderr.String())
+		}
+		var resp struct {
+			ID     int             `json:"id"`
+			Method string          `json:"method"`
+			Result json.RawMessage `json:"result"`
+			Error  *rpcError       `json:"error"`
+		}
+		if err := json.Unmarshal(line, &resp); err != nil {
+			c.t.Fatalf("bad response %q: %v", line, err)
+		}
+		if resp.ID == 0 && resp.Method == "notifications/tools/list_changed" {
+			c.toolChanges++
+			continue
+		}
+		if resp.ID != c.id || resp.Error != nil {
+			c.t.Fatalf("%s: unexpected response %s", method, line)
+		}
+		return resp.Result
 	}
-	var resp struct {
-		ID     int             `json:"id"`
-		Result json.RawMessage `json:"result"`
-		Error  *rpcError       `json:"error"`
-	}
-	if err := json.Unmarshal(line, &resp); err != nil || resp.ID != c.id {
-		c.t.Fatalf("bad response %q: %v", line, err)
-	}
-	if resp.Error != nil {
-		c.t.Fatalf("%s: %+v", method, resp.Error)
-	}
-	return resp.Result
 }
 
 // tool calls a tool and returns its result.
@@ -513,5 +522,55 @@ func TestBridgeBadToken(t *testing.T) {
 	e.tokens = bad
 	c := startBridge(t, e)
 	c.send("initialize", map[string]any{"protocolVersion": "2024-11-05"}, false)
+	if got := c.send("tools/list", nil, false); !strings.Contains(string(got), `"tools":[]`) {
+		t.Fatal("bad token received a catalog")
+	}
 	c.fail("world", "list", nil, core.CodeDenied)
+}
+
+// A disconnect after the host received a write is ambiguous. Reconnect
+// for the next request without ever issuing that write to the new engine.
+func TestBridgeLostWriteReply(t *testing.T) {
+	if runtime.GOOS == "js" || runtime.GOOS == "wasip1" {
+		t.Skip("no sockets")
+	}
+	next := startEngine(t, null.NewPlugin(null.Config{}))
+	client, host := net.Pipe()
+	defer host.Close()
+	old := []agent.MethodInfo{{Name: agent.MethodWorldCreate}, {Name: agent.MethodWorldList}}
+	e := &engine{socket: next.socket, agentID: "builder", token: builderToken, timeout: 3 * time.Second,
+		conn: client, r: bufio.NewReader(client), methods: old}
+	defer e.shutdown()
+	var out bytes.Buffer
+	b := &bridge{eng: e, out: bufio.NewWriter(&out), log: newLogger(io.Discard, builderToken), initialized: true, listed: old}
+	received := make(chan string, 1)
+	go func() {
+		var req agent.Request
+		_ = json.NewDecoder(host).Decode(&req)
+		received <- req.Method
+		host.Close()
+	}()
+	result, rpcErr := b.callTool(json.RawMessage(`{"name":"world","arguments":{"op":"create","world":"ws:retry"}}`))
+	if rpcErr != nil || !result.IsError || !strings.Contains(result.Content[0].Text, `"code":"restarting"`) || e.conn != nil {
+		t.Fatalf("interrupted write: %+v, %v", result, rpcErr)
+	}
+	if got := <-received; got != agent.MethodWorldCreate {
+		t.Fatalf("host received %q", got)
+	}
+	if err := b.handle([]byte(`{"id":1,"method":"tools/call","params":{"name":"world","arguments":{"op":"list"}}}`)); err != nil {
+		t.Fatal(err)
+	}
+	var response struct{ Result toolResult }
+	dec := json.NewDecoder(&out)
+	if err := dec.Decode(&response); err != nil || response.Result.IsError || len(response.Result.Content) != 1 {
+		t.Fatalf("reconnect: %+v, %v", response, err)
+	}
+	var worlds agent.WorldListResult
+	if err := json.Unmarshal([]byte(response.Result.Content[0].Text), &worlds); err != nil || len(worlds.Worlds) != 0 {
+		t.Fatalf("unexpected worlds after reconnect: %+v, %v", worlds, err)
+	}
+	var event rpcMessage
+	if err := dec.Decode(&event); err != nil || event.Method != "notifications/tools/list_changed" {
+		t.Fatalf("missing reconnect notification: %+v, %v", event, err)
+	}
 }

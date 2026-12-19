@@ -12,6 +12,7 @@ import (
 	"os"
 	"strings"
 
+	request "github.com/trogonengine/agents/internal/params"
 	"github.com/trogonengine/core"
 	"github.com/trogonengine/core/contracts/agent"
 	"github.com/trogonengine/playtest"
@@ -102,13 +103,7 @@ func (p *Plugin) scenarios() (*Scenarios, error) {
 
 // testRun runs saved scenarios by name, or one inline scenario.
 func (p *Plugin) testRun(ctx context.Context, cn *conn, params json.RawMessage) (any, error) {
-	in, err := decode[struct {
-		Names      []string        `json:"names"`
-		Scenario   json.RawMessage `json:"scenario"`
-		Name       string          `json:"name"`
-		CheckFault bool            `json:"check_fault"`
-		World      string          `json:"world"`
-	}](params)
+	in, err := decode[request.TestRun](params)
 	if err != nil {
 		return nil, err
 	}
@@ -165,12 +160,7 @@ func (p *Plugin) testRun(ctx context.Context, cn *conn, params json.RawMessage) 
 // testSave checks a new scenario and saves it: it must pass, and fail
 // under its own mutation (blueprint §15.10).
 func (p *Plugin) testSave(ctx context.Context, cn *conn, params json.RawMessage) (any, error) {
-	in, err := decode[struct {
-		Name     string          `json:"name"`
-		Scenario json.RawMessage `json:"scenario"`
-		Replace  bool            `json:"replace"`
-		World    string          `json:"world"`
-	}](params)
+	in, err := decode[request.TestSave](params)
 	if err != nil {
 		return nil, err
 	}
