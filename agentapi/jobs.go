@@ -55,11 +55,37 @@ type jobTable struct {
 	mu     sync.Mutex
 	closed bool
 	jobs   []*job
+	expiry *time.Timer
 }
 
 // expireLocked forgets the jobs that ended jobKeep ago.
 func (t *jobTable) expireLocked(now time.Time) {
 	t.jobs = slices.DeleteFunc(t.jobs, func(j *job) bool { return !j.ended.IsZero() && now.Sub(j.ended) >= jobKeep })
+}
+
+// Keep one timer for the earliest retained result. The timer points back to
+// the session through t, so closing the table must stop it synchronously.
+func (t *jobTable) scheduleLocked(now time.Time, clock func() time.Time) {
+	if t.closed || t.expiry != nil {
+		return
+	}
+	var oldest time.Time
+	for _, j := range t.jobs {
+		if !j.ended.IsZero() && (oldest.IsZero() || j.ended.Before(oldest)) {
+			oldest = j.ended
+		}
+	}
+	if oldest.IsZero() {
+		return
+	}
+	t.expiry = time.AfterFunc(jobKeep-now.Sub(oldest), func() {
+		now := clock()
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		t.expiry = nil
+		t.expireLocked(now)
+		t.scheduleLocked(now, clock)
+	})
 }
 
 // room refuses another job while limit are running, naming them.
@@ -121,6 +147,10 @@ func (t *jobTable) close() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.closed = true
+	if t.expiry != nil {
+		t.expiry.Stop()
+		t.expiry = nil
+	}
 	for _, j := range t.jobs {
 		j.cancel()
 	}
@@ -139,7 +169,8 @@ func (t *jobTable) names() []string {
 }
 
 // end records how j ended and evicts the oldest result over maxKeptJobs.
-func (t *jobTable) end(j *job, now time.Time, result json.RawMessage, jerr *agent.JobError) (state string) {
+func (t *jobTable) end(j *job, clock func() time.Time, result json.RawMessage, jerr *agent.JobError) (state string) {
+	now := clock()
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	j.ended = now
@@ -165,6 +196,7 @@ func (t *jobTable) end(j *job, now time.Time, result json.RawMessage, jerr *agen
 	if kept > maxKeptJobs {
 		t.jobs = slices.Delete(t.jobs, oldest, oldest+1)
 	}
+	t.scheduleLocked(now, clock)
 	return j.state
 }
 
@@ -192,13 +224,8 @@ func (p *Plugin) startJob(s *session, method string, fn func(ctx context.Context
 		var result json.RawMessage
 		jerr := &agent.JobError{Code: core.CodeInternal, Message: "the job crashed; see the engine's log"}
 		defer func() {
-			state := t.end(j, p.now(), result, jerr)
+			state := t.end(j, p.now, result, jerr)
 			p.log.Info("agentapi: job ended", "job", j.id, "method", method, "state", state, "session", s.id, "agent", s.agentID)
-			time.AfterFunc(jobKeep, func() {
-				t.mu.Lock()
-				defer t.mu.Unlock()
-				t.expireLocked(p.now())
-			})
 		}()
 		res, err := fn(ctx)
 		if err == nil {

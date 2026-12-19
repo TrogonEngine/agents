@@ -344,3 +344,50 @@ func TestWorldStoreWithoutStore(t *testing.T) {
 		t.Errorf("error %q", e.Message)
 	}
 }
+
+func TestSessionDiscovery(t *testing.T) {
+	h := newHarness(t, agentapi.Config{Tokens: []agentapi.Token{
+		{AgentID: "reader", Token: tokenR, Scopes: []agent.Scope{agent.ScopeRead}},
+		{AgentID: "a", Token: tokenA, Scopes: []agent.Scope{agent.ScopeRead, agent.ScopeSim}},
+		{AgentID: "b", Token: tokenB, Scopes: []agent.Scope{agent.EditScope("room7"), agent.ScopeFiles}},
+	}})
+	for _, test := range []struct {
+		id, token   string
+		allow, deny []string
+	}{
+		{"reader", tokenR, []string{"entity.find", "selection.set", "sim.farm"}, []string{"cmd.batch", "sim.step", "viewport.capture", "world.create"}},
+		{"a", tokenA, []string{"world.create", "sim.step", "cmd.batch", "workspace.discard"}, []string{"history.undo", "workspace.merge", "workspace.fork", "scene.reload", "assets.list"}},
+		{"b", tokenB, []string{"doc.save", "scene.reload", "workspace.fork", "history.undo"}, []string{"sim.step", "workspace.merge", "workspace.discard", "entity.find"}},
+	} {
+		c, open := openFull(h, test.id, test.token)
+		var guide agent.GuideResult
+		c.ok(agent.MethodHelpGuide, struct{}{}, &guide)
+		if !slices.Equal(guide.Methods, open.Methods) || !strings.Contains(guide.Text, "read_only=false") || strings.Contains(guide.Text, open.Resume) || strings.Contains(guide.Text, test.token) {
+			t.Errorf("guide does not describe session %s safely", test.id)
+		}
+		has := func(name string) bool {
+			return slices.ContainsFunc(guide.Methods, func(m agent.MethodLine) bool { return m.Name == name })
+		}
+		for _, name := range test.allow {
+			if !has(name) {
+				t.Errorf("%s missing %s", test.id, name)
+			}
+		}
+		for _, name := range test.deny {
+			if has(name) {
+				t.Errorf("%s offered %s", test.id, name)
+			}
+		}
+		h.p.SetReadOnly(true)
+		c.ok(agent.MethodHelpGuide, struct{}{}, &guide)
+		if !strings.Contains(guide.Text, "read_only=true") {
+			t.Error("stale read-only status")
+		}
+		for _, m := range agent.Methods() {
+			if m.Mutates && has(m.Name) {
+				t.Errorf("read-only session offered %s", m.Name)
+			}
+		}
+		h.p.SetReadOnly(false)
+	}
+}

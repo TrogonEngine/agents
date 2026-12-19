@@ -541,12 +541,13 @@ func (ws *worldState) applyStructural(op structOp, rev uint64, undo *[]func() er
 		if err := e.Spawn(op.entity, op.parent, op.name, rev); err != nil {
 			return err
 		}
+		// Despawn undoes every component, including those the store
+		// creates and removes together with world.transform.
 		*undo = append(*undo, func() error { return e.Despawn(op.entity) })
 		for _, c := range op.comps {
 			if err := e.AddComponent(op.entity, c); err != nil {
 				return err
 			}
-			*undo = append(*undo, func() error { return e.RemoveComponent(op.entity, c) })
 		}
 		change.Parent = op.parent
 	case agent.OpDespawn:
@@ -563,24 +564,45 @@ func (ws *worldState) applyStructural(op structOp, rev uint64, undo *[]func() er
 			}
 			*undo = append(*undo, func() error { return ws.restore(snap) })
 		}
-	case agent.OpAdd:
-		if err := e.AddComponent(op.entity, op.comp); err != nil {
-			return err
+	case agent.OpAdd, agent.OpRemove:
+		var restoreGlobal func() error
+		if _, ok := e.(*storeEntities); ok && op.comp == world.TransformComponentID {
+			// The store implicitly mutates the global transform as well.
+			// Restore its exact prior state after undoing the local one.
+			const global = world.GlobalTransformComponentID
+			if slices.Contains(e.Components(op.entity), global) {
+				values, err := ws.fieldValues(op.entity, global)
+				if err != nil {
+					return err
+				}
+				restoreGlobal = func() error { return ws.restoreComponent(op.entity, global, values) }
+			} else if op.op == agent.OpRemove {
+				restoreGlobal = func() error { return e.RemoveComponent(op.entity, global) }
+			}
 		}
-		*undo = append(*undo, func() error { return e.RemoveComponent(op.entity, op.comp) })
-		change.Component, _ = ws.names(op.comp, 0)
-	case agent.OpRemove:
-		if !slices.Contains(e.Components(op.entity), op.comp) {
-			return core.Codef(core.CodeNotFound, "entity %s has no component %d", op.entity, op.comp)
+		var revert func() error
+		if op.op == agent.OpAdd {
+			if err := e.AddComponent(op.entity, op.comp); err != nil {
+				return err
+			}
+			revert = func() error { return e.RemoveComponent(op.entity, op.comp) }
+		} else {
+			if !slices.Contains(e.Components(op.entity), op.comp) {
+				return core.Codef(core.CodeNotFound, "entity %s has no component %d", op.entity, op.comp)
+			}
+			vals, err := ws.fieldValues(op.entity, op.comp)
+			if err != nil {
+				return err
+			}
+			if err := e.RemoveComponent(op.entity, op.comp); err != nil {
+				return err
+			}
+			revert = func() error { return ws.restoreComponent(op.entity, op.comp, vals) }
 		}
-		vals, err := ws.fieldValues(op.entity, op.comp)
-		if err != nil {
-			return err
+		if restoreGlobal != nil {
+			*undo = append(*undo, restoreGlobal)
 		}
-		if err := e.RemoveComponent(op.entity, op.comp); err != nil {
-			return err
-		}
-		*undo = append(*undo, func() error { return ws.restoreComponent(op.entity, op.comp, vals) })
+		*undo = append(*undo, revert)
 		change.Component, _ = ws.names(op.comp, 0)
 	case agent.OpReparent:
 		if !e.Has(op.entity) {

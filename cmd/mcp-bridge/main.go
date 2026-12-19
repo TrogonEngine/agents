@@ -79,7 +79,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		out: bufio.NewWriter(stdout),
 		log: newLogger(stderr, token),
 	}
-	defer b.eng.close()
+	defer b.eng.shutdown()
 	sc := bufio.NewScanner(stdin)
 	sc.Buffer(make([]byte, 0, 64<<10), maxLine)
 	for sc.Scan() {
@@ -140,6 +140,11 @@ type bridge struct {
 	eng *engine
 	out *bufio.Writer
 	log *slog.Logger
+
+	initialized bool
+	// Catalogs are replaced as a unit. Keep the last one seen by the
+	// client across reconnects, including a provisional offline list.
+	listed []agent.MethodInfo
 }
 
 // rpcMessage is an incoming MCP message.
@@ -168,7 +173,10 @@ func (b *bridge) handle(line []byte) error {
 		return b.reply(rpcResponse{ID: json.RawMessage("null"), Error: &rpcError{Code: agent.CodeParseError, Message: "malformed JSON"}})
 	}
 	if len(m.ID) == 0 {
-		return nil // a notification: initialized, cancelled
+		if m.Method == "notifications/initialized" {
+			b.initialized = true
+		}
+		return nil
 	}
 	switch m.Method {
 	case "initialize":
@@ -176,20 +184,40 @@ func (b *bridge) handle(line []byte) error {
 	case "ping":
 		return b.reply(rpcResponse{ID: m.ID, Result: struct{}{}})
 	case "tools/list":
-		return b.reply(rpcResponse{ID: m.ID, Result: map[string]any{"tools": tools()}})
+		b.listed = b.eng.refreshCatalog()
+		return b.reply(rpcResponse{ID: m.ID, Result: map[string]any{"tools": tools(b.listed)}})
 	case "tools/call":
 		res, rerr := b.callTool(m.Params)
-		if rerr != nil {
-			return b.reply(rpcResponse{ID: m.ID, Error: rerr})
+		reply := rpcResponse{ID: m.ID, Error: rerr}
+		if rerr == nil {
+			reply.Result = res
 		}
-		return b.reply(rpcResponse{ID: m.ID, Result: res})
+		if err := b.reply(reply); err != nil {
+			return err
+		}
+		return b.notifyToolChange()
 	}
 	return b.reply(rpcResponse{ID: m.ID, Error: &rpcError{Code: agent.CodeMethodNotFound, Message: "unknown method " + strconv.Quote(m.Method)}})
 }
 
+// A tool call can discover a new catalog via help.guide, a cache miss or
+// a reconnect. Notify once per change, never on a tools/list response.
+func (b *bridge) notifyToolChange() error {
+	current := b.eng.methods
+	if !b.initialized || b.listed == nil || current == nil || slices.Equal(b.listed, current) {
+		return nil
+	}
+	b.listed = current
+	return b.writeMessage(rpcMessage{JSONRPC: agent.JSONRPCVersion, Method: "notifications/tools/list_changed"})
+}
+
 func (b *bridge) reply(r rpcResponse) error {
 	r.JSONRPC = agent.JSONRPCVersion
-	out, err := json.Marshal(r)
+	return b.writeMessage(r)
+}
+
+func (b *bridge) writeMessage(msg any) error {
+	out, err := json.Marshal(msg)
 	if err != nil {
 		return err
 	}
@@ -210,16 +238,16 @@ func (b *bridge) initialize(params json.RawMessage) any {
 	}
 	return map[string]any{
 		"protocolVersion": version,
-		"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
-		"serverInfo":      map[string]any{"name": "god3-mcp-bridge", "version": agent.APIVersion},
-		"instructions":    "god3 engine agent API. Call the help tool with op \"guide\" first. Every call names its world.",
+		"capabilities":    map[string]any{"tools": map[string]any{"listChanged": true}},
+		"serverInfo":      map[string]any{"name": "trogon-mcp-bridge", "version": agent.APIVersion},
+		"instructions":    "Trogon engine. Start with help op guide for session scopes and limits. Use world op list to find worlds. Supply world only for world-specific operations. A ? marks optional arguments.",
 	}
 }
 
 // bridged reports whether the agent may call a method through the
 // bridge: the bridge opens and closes the session itself.
-func bridged(m agent.MethodInfo) bool {
-	return m.Name != agent.MethodSessionOpen && m.Name != agent.MethodSessionClose
+func bridged(name string) bool {
+	return name != agent.MethodSessionOpen && name != agent.MethodSessionClose && name != agent.MethodSessionResume
 }
 
 // tool is one MCP tool: one method group.
@@ -229,12 +257,12 @@ type tool struct {
 	InputSchema map[string]any `json:"inputSchema"`
 }
 
-// tools returns the grouped tool list, built from the method table.
-func tools() []tool {
-	var out []tool
+// tools returns one tool per group in first-seen order.
+func tools(methods []agent.MethodInfo) []tool {
+	out := []tool{}
 	index := map[string]int{}
-	for _, m := range agent.Methods() {
-		if !bridged(m) {
+	for _, m := range methods {
+		if !bridged(m.Name) {
 			continue
 		}
 		i, ok := index[m.Group()]
@@ -245,26 +273,19 @@ func tools() []tool {
 				"type":                 "object",
 				"required":             []string{"op"},
 				"additionalProperties": true,
+				"properties": map[string]any{
+					"op": map[string]any{"type": "string", "enum": []string{}},
+				},
 			}})
 		}
 		t := &out[i]
+		props := t.InputSchema["properties"].(map[string]any)
+		op := props["op"].(map[string]any)
+		op["enum"] = append(op["enum"].([]string), m.Op())
 		if t.Description != "" {
 			t.Description += "\n"
 		}
-		t.Description += m.Op() + ": " + m.Doc
-		props, _ := t.InputSchema["properties"].(map[string]any)
-		if props == nil {
-			props = map[string]any{
-				"op":    map[string]any{"type": "string", "enum": []string{}},
-				"world": map[string]any{"type": "string", "description": "edit:<doc>, ws:<id> or pie"},
-			}
-			t.InputSchema["properties"] = props
-		}
-		op := props["op"].(map[string]any)
-		op["enum"] = append(op["enum"].([]string), m.Op())
-	}
-	for i := range out {
-		out[i].Description += "\nOther parameters are the method's; see help op guide and schema op commands."
+		t.Description += m.Op() + ": " + m.Doc + addInputs(props, m.Name)
 	}
 	return out
 }
@@ -291,21 +312,16 @@ func (b *bridge) callTool(params json.RawMessage) (*toolResult, *rpcError) {
 		return nil, &rpcError{Code: agent.CodeInvalidParams, Message: "malformed tools/call parameters"}
 	}
 	var op string
-	if raw, ok := p.Arguments["op"]; ok {
-		if err := json.Unmarshal(raw, &op); err != nil {
-			return nil, &rpcError{Code: agent.CodeInvalidParams, Message: "op must be a string"}
-		}
+	if json.Unmarshal(p.Arguments["op"], &op) != nil || op == "" {
+		return nil, &rpcError{Code: agent.CodeInvalidParams, Message: "op must be a non-empty string"}
 	}
 	delete(p.Arguments, "op")
-	m, ok := agent.Method(p.Name + "." + op)
-	if !ok || !bridged(m) {
+	method := p.Name + "." + op
+	if p.Name == "" || strings.Contains(p.Name, ".") || !b.eng.hasMethod(method) {
 		return nil, &rpcError{Code: agent.CodeInvalidParams, Message: fmt.Sprintf("unknown tool %q with op %q; see tools/list", p.Name, op)}
 	}
-	if p.Arguments == nil {
-		p.Arguments = map[string]json.RawMessage{}
-	}
 	args, _ := json.Marshal(p.Arguments)
-	result, aerr, err := b.eng.call(m.Name, args)
+	result, aerr, err := b.eng.call(method, args)
 	if err != nil {
 		b.log.Warn("mcp-bridge: engine connection failed", "err", err)
 		return errorResult(core.CodeRestarting, "the engine is not reachable ("+err.Error()+"); the next call reconnects", 1000, nil), nil
@@ -315,10 +331,20 @@ func (b *bridge) callTool(params json.RawMessage) (*toolResult, *rpcError) {
 		if aerr.Data != nil {
 			code, retry, details = aerr.Data.Code, aerr.Data.RetryAfterMS, aerr.Data.Details
 		}
+		// The host may have switched to read-only or withdrawn an op.
+		// Refresh discovery only. Never replay the user's request.
+		if code == core.CodeDenied && (method == agent.MethodHelpGuide || b.eng.conn == nil) {
+			b.eng.methods = []agent.MethodInfo{}
+		} else if method != agent.MethodHelpGuide && (code == core.CodeDenied || aerr.Code == agent.CodeMethodNotFound) {
+			b.eng.refreshCatalog()
+		}
 		return errorResult(code, aerr.Message, retry, details), nil
 	}
-	if m.Name == agent.MethodViewportCapture {
+	switch method {
+	case agent.MethodViewportCapture:
 		return captureResult(result), nil
+	case agent.MethodHelpGuide:
+		result = b.eng.clientGuide(result)
 	}
 	return &toolResult{Content: []content{{Type: "text", Text: string(result)}}}, nil
 }
@@ -356,12 +382,115 @@ type engine struct {
 	socket, agentID, token string
 	timeout                time.Duration
 
-	conn net.Conn
-	r    *bufio.Reader
-	id   int
+	methods []agent.MethodInfo
+	conn    net.Conn
+	r       *bufio.Reader
+	id      int
+}
+
+// A miss may mean the host added an operation after the last tools/list.
+// Check the host once before rejecting it. A removed method cannot be
+// resurrected by the offline fallback.
+func (e *engine) hasMethod(name string) bool {
+	if !bridged(name) {
+		return false
+	}
+	if e.conn == nil || e.methods == nil {
+		if _, known := agent.Method(name); known {
+			return true // the host checks access even before initial discovery
+		}
+	}
+	matches := func(m agent.MethodInfo) bool { return m.Name == name }
+	if slices.ContainsFunc(e.methods, matches) {
+		return true
+	}
+	e.refreshCatalog()
+	return slices.ContainsFunc(e.methods, matches)
+}
+
+// Keep the MCP guide consistent with tools/list. Only rewrite its method
+// list so additional guide fields from newer hosts survive the round trip.
+func (e *engine) clientGuide(raw json.RawMessage) json.RawMessage {
+	var fields map[string]json.RawMessage
+	var lines []agent.MethodLine
+	if json.Unmarshal(raw, &fields) != nil || json.Unmarshal(fields["methods"], &lines) != nil {
+		return raw
+	}
+	if methods := catalog(lines); methods != nil {
+		e.methods = methods
+	}
+	lines = slices.DeleteFunc(lines, func(line agent.MethodLine) bool {
+		return !bridged(line.Name)
+	})
+	fields["methods"], _ = json.Marshal(lines)
+	out, _ := json.Marshal(fields)
+	return out
+}
+
+// refreshCatalog asks for current operations and permissions. Never
+// replay a tool call on a broken socket, only the read-only guide request.
+func (e *engine) refreshCatalog() []agent.MethodInfo {
+	connected := e.conn != nil
+	raw, aerr, err := e.call(agent.MethodHelpGuide, json.RawMessage("{}"))
+	if connected && err != nil {
+		raw, aerr, err = e.call(agent.MethodHelpGuide, json.RawMessage("{}"))
+	}
+	if aerr != nil && aerr.Data != nil && aerr.Data.Code == core.CodeDenied {
+		// A refused or revoked session is not an offline engine.
+		e.methods = []agent.MethodInfo{}
+		return e.methods
+	}
+	var guide agent.GuideResult
+	if err == nil && aerr == nil && json.Unmarshal(raw, &guide) == nil {
+		if methods := catalog(guide.Methods); methods != nil {
+			e.methods = methods
+		}
+	}
+	if e.methods != nil {
+		return e.methods
+	}
+	// Keep discovery available while the engine is starting. Never cache
+	// this fallback: a later call may already have a live host.
+	return agent.Methods()
+}
+
+// Reject an incomplete or ambiguous catalog as a unit, preserving the
+// previous good list for this connection.
+func catalog(lines []agent.MethodLine) []agent.MethodInfo {
+	seen := make(map[string]bool, len(lines))
+	if len(lines) == 0 {
+		return nil
+	}
+	methods := make([]agent.MethodInfo, 0, len(lines))
+	for _, line := range lines {
+		m := agent.MethodInfo{Name: line.Name, Doc: line.Doc}
+		if m.Group() == "" || m.Op() == "" || seen[m.Name] {
+			return nil
+		}
+		seen[m.Name] = true
+		if !bridged(m.Name) {
+			continue
+		}
+		if line.Scope != "" {
+			m.Doc += " [" + line.Scope + "]"
+		}
+		methods = append(methods, m)
+	}
+	return methods
+}
+
+// On orderly MCP shutdown, release workspaces and leases immediately
+// instead of leaving a detached session behind for the resume grace period.
+func (e *engine) shutdown() {
+	if e.conn != nil {
+		e.timeout = min(e.timeout, time.Second)
+		_, _, _ = e.roundTrip(agent.MethodSessionClose, json.RawMessage("{}"))
+		e.close()
+	}
 }
 
 func (e *engine) close() {
+	e.methods = nil
 	if e.conn != nil {
 		_ = e.conn.Close()
 		e.conn = nil
@@ -377,11 +506,20 @@ func (e *engine) connect() (*agent.Error, error) {
 	}
 	e.conn, e.r = conn, bufio.NewReaderSize(conn, 1<<20)
 	params, _ := json.Marshal(agent.OpenParams{AgentID: e.agentID, Token: e.token, APIVersion: agent.APIVersion})
-	_, aerr, err := e.roundTrip(agent.MethodSessionOpen, params)
+	raw, aerr, err := e.roundTrip(agent.MethodSessionOpen, params)
 	if err != nil || aerr != nil {
 		e.close()
+		return aerr, err
 	}
-	return aerr, err
+	// Even if a full guide exceeds the response budget, discovery has
+	// session.open's method list. Do not retain or expose its resume token.
+	var opened struct {
+		Methods []agent.MethodLine `json:"methods"`
+	}
+	if json.Unmarshal(raw, &opened) == nil {
+		e.methods = catalog(opened.Methods)
+	}
+	return nil, nil
 }
 
 // call sends one request, connecting first if needed. A broken

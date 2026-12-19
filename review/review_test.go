@@ -252,6 +252,29 @@ func TestCompareRebasesOntoCurrentScene(t *testing.T) {
 	}
 }
 
+func TestUnresolvedComparisonRevokesApproval(t *testing.T) {
+	d, base := open(t)
+	a := propose(t, d, "alice", "alice-door", base)
+	edit := bytes.Replace(fixture(t, "bob-door"), []byte("Lamp"), []byte("Red Lamp"), 1)
+	b, err := d.Propose("bob", "door and lamp", base, edit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply(t, d, a)
+	resolved, err := d.Compare("reviewer", b.ID, map[string]merge.Side{doorPosition: merge.Ours})
+	if err != nil {
+		t.Fatal(err)
+	}
+	approve(t, d, resolved)
+	unresolved, err := d.Compare("reviewer", b.ID, nil)
+	if err != nil || len(unresolved.Conflicts) != 1 || unresolved.Digest != resolved.Digest || unresolved.Status != Open {
+		t.Fatal(unresolved, err)
+	}
+	if _, err := d.Apply("reviewer", b.ID); err == nil {
+		t.Fatal("applied an unresolved comparison")
+	}
+}
+
 // When both proposals change the same field, the comparison lists the base
 // and both candidate values. It cannot be approved until the reviewer
 // picks one.
